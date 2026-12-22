@@ -27,6 +27,7 @@ import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.batch.core.BatchStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -39,6 +40,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ExecutionQueryRepository {
 
 	public static final int MAX_PAGE_SIZE = 200;
+
+	private static final int QUERY_TIMEOUT_SECONDS = 10;
 
 	private final JdbcClient jdbc;
 
@@ -62,9 +65,13 @@ public class ExecutionQueryRepository {
 	 */
 	public ExecutionQueryRepository(DataSource dataSource, DatabaseDialect dialect, BatchTables tables,
 			ZoneId batchTimeZone, Duration staleAfter, Clock clock) {
-		this.jdbc = JdbcClient.create(dataSource);
+		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+		jdbcTemplate.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+		this.jdbc = JdbcClient.create(jdbcTemplate);
 		this.snapshot = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+		this.snapshot.setReadOnly(true);
+		this.snapshot.setTimeout(QUERY_TIMEOUT_SECONDS);
 		this.tables = tables;
 		this.batchTimeZone = batchTimeZone;
 		this.staleAfter = staleAfter;
@@ -145,6 +152,14 @@ public class ExecutionQueryRepository {
 				findLatestExecutionOfEachJob(),
 				findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE),
 				findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items())));
+	}
+
+	/**
+	 * Returns a dashboard reader that caches the latest execution id per job between polls and
+	 * scans only recent ids. Safe for concurrent calls.
+	 */
+	public DashboardReader dashboardReader() {
+		return new DashboardReader();
 	}
 
 	public Optional<ExecutionDetails> findExecution(long id) {
@@ -364,8 +379,122 @@ public class ExecutionQueryRepository {
 		return states.stream().map(ExecutionState::name).collect(Collectors.toSet());
 	}
 
+	private Map<String, Long> findLatestIdsSince(long fromId) {
+		Map<String, Long> latest = new HashMap<>();
+		this.jdbc
+			.sql("SELECT i.JOB_NAME, MAX(e.JOB_EXECUTION_ID) AS ID FROM " + this.tables.jobExecution() + " e JOIN "
+					+ this.tables.jobInstance() + " i ON i.JOB_INSTANCE_ID = e.JOB_INSTANCE_ID "
+					+ "WHERE e.JOB_EXECUTION_ID > :fromId GROUP BY i.JOB_NAME")
+			.param("fromId", fromId)
+			.query((rs) -> {
+				latest.put(rs.getString("JOB_NAME"), rs.getLong("ID"));
+			});
+		return latest;
+	}
+
+	private List<ExecutionSummary> findSummariesByIds(Collection<Long> ids) {
+		return this.jdbc.sql(this.selectSummary + " WHERE e.JOB_EXECUTION_ID IN (:ids) ORDER BY i.JOB_NAME")
+			.params(params())
+			.param("ids", List.copyOf(ids))
+			.query((rs, rowNum) -> toSummary(rs))
+			.list();
+	}
+
 	private static @Nullable String emptyToNull(@Nullable String value) {
 		return (value == null || value.isEmpty()) ? null : value;
+	}
+
+	private record SnapshotState(Dashboard dashboard, Map<String, Long> latestIdsByJob, long watermarkId,
+			Instant fullSyncAt) {
+	}
+
+	/**
+	 * Reads dashboards incrementally by keeping the latest execution id per job and fetching
+	 * their current rows by id. Falls back to a full scan every 5 minutes or if a cached row
+	 * was deleted.
+	 */
+	public final class DashboardReader {
+
+		private static final long DELTA_LOOKBACK = 1000L;
+
+		private static final Duration FULL_SYNC_INTERVAL = Duration.ofMinutes(5);
+
+		private long watermarkId;
+
+		private Map<String, Long> latestIdsByJob = Map.of();
+
+		private @Nullable Instant fullSyncAt;
+
+		private DashboardReader() {
+		}
+
+		public synchronized Dashboard read(Instant since) {
+			Instant now = ExecutionQueryRepository.this.clock.instant();
+			SnapshotState next = Objects.requireNonNull(ExecutionQueryRepository.this.snapshot.execute((status) -> {
+				boolean fullSync = this.fullSyncAt == null
+						|| !now.isBefore(this.fullSyncAt.plus(FULL_SYNC_INTERVAL));
+				List<ExecutionSummary> jobs;
+				Map<String, Long> nextIds;
+				long nextWatermark;
+				Instant nextFullSyncAt = this.fullSyncAt;
+				if (fullSync) {
+					jobs = findLatestExecutionOfEachJob();
+					nextIds = indexByJob(jobs);
+					nextWatermark = maxId(jobs);
+					nextFullSyncAt = now;
+				}
+				else {
+					long fromId = Math.max(0L, this.watermarkId - DELTA_LOOKBACK);
+					Map<String, Long> merged = new HashMap<>(this.latestIdsByJob);
+					long candidateWatermark = this.watermarkId;
+					for (Map.Entry<String, Long> entry : findLatestIdsSince(fromId).entrySet()) {
+						merged.merge(entry.getKey(), entry.getValue(), Math::max);
+						if (entry.getValue() > candidateWatermark) {
+							candidateWatermark = entry.getValue();
+						}
+					}
+					List<ExecutionSummary> rows = merged.isEmpty() ? List.of() : findSummariesByIds(merged.values());
+					if (rows.size() != merged.size()) {
+						jobs = findLatestExecutionOfEachJob();
+						nextIds = indexByJob(jobs);
+						nextWatermark = maxId(jobs);
+						nextFullSyncAt = now;
+					}
+					else {
+						jobs = rows;
+						nextIds = merged;
+						nextWatermark = candidateWatermark;
+					}
+				}
+				Dashboard dashboard = new Dashboard(countByState(since), jobs,
+						findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE),
+						findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items());
+				return new SnapshotState(dashboard, nextIds, nextWatermark, nextFullSyncAt);
+			}));
+			this.latestIdsByJob = next.latestIdsByJob();
+			this.watermarkId = next.watermarkId();
+			this.fullSyncAt = next.fullSyncAt();
+			return next.dashboard();
+		}
+
+		private static Map<String, Long> indexByJob(List<ExecutionSummary> jobs) {
+			Map<String, Long> ids = new HashMap<>();
+			for (ExecutionSummary job : jobs) {
+				ids.put(job.jobName(), job.id());
+			}
+			return ids;
+		}
+
+		private static long maxId(List<ExecutionSummary> jobs) {
+			long max = 0L;
+			for (ExecutionSummary job : jobs) {
+				if (job.id() > max) {
+					max = job.id();
+				}
+			}
+			return max;
+		}
+
 	}
 
 }

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.sql.DataSource;
 
@@ -301,6 +302,98 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		assertThat(dashboard.recent().items()).extracting(ExecutionSummary::id).containsExactly(failed);
 		assertThat(dashboard.jobs()).extracting(ExecutionSummary::jobName).containsExactly("import", "settle");
 		assertThat(dashboard.counts()).containsEntry(ExecutionState.STUCK, 1L).containsEntry(ExecutionState.FAILED, 1L);
+	}
+
+	@Test
+	void dashboardReaderTracksChangesAndRecoversFromDeletes() {
+		ExecutionQueryRepository.DashboardReader reader = this.queries.dashboardReader();
+		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
+		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
+
+		long importInstance = this.batch.instance("import");
+		long import1 = this.batch.execution(importInstance, "FAILED", START, START.plusMinutes(1));
+		long cleanup1 = this.batch.execution("cleanup", "COMPLETED");
+
+		Dashboard initial = reader.read(since);
+		assertThat(initial.jobs()).extracting(ExecutionSummary::id).containsExactly(cleanup1, import1);
+
+		Dashboard unchanged = reader.read(since);
+		assertThat(unchanged.jobs()).extracting(ExecutionSummary::id).containsExactly(cleanup1, import1);
+
+		long export1 = this.batch.execution(this.batch.instance("export"), "STARTED", START, null);
+		this.batch.node(export1, 5, false);
+		Dashboard withNewJob = reader.read(since);
+		assertThat(withNewJob.jobs()).extracting(ExecutionSummary::id).containsExactly(cleanup1, export1, import1);
+		assertThat(withNewJob.jobs().get(1).state()).isEqualTo(ExecutionState.RUNNING);
+
+		long import2 = this.batch.execution(importInstance, "STARTED", START.plusMinutes(2), null);
+		this.batch.node(import2, 5, false);
+		Dashboard withRestart = reader.read(since);
+		assertThat(withRestart.jobs()).extracting(ExecutionSummary::id).containsExactly(cleanup1, export1, import2);
+		assertThat(withRestart.jobs().get(2).instanceId()).isEqualTo(importInstance);
+		assertThat(withRestart.jobs().get(2).state()).isEqualTo(ExecutionState.RUNNING);
+
+		jdbc.update("UPDATE " + PREFIX + "JOB_EXECUTION SET STATUS = 'COMPLETED', END_TIME = ? WHERE JOB_EXECUTION_ID = ?",
+				START.plusMinutes(4), export1);
+		jdbc.update("UPDATE BATCHHARBOR_NODE SET HEARTBEAT_AT = TIMESTAMP '2020-01-01 00:00:00' WHERE NODE_ID = ?",
+				"node-" + import2);
+		Dashboard transitioned = reader.read(since);
+		assertThat(transitioned.jobs().get(1).state()).isEqualTo(ExecutionState.COMPLETED);
+		assertThat(transitioned.jobs().get(2).state()).isEqualTo(ExecutionState.STUCK);
+		assertThat(transitioned.stuck()).extracting(ExecutionSummary::id).containsExactly(import2);
+
+		jdbc.update("DELETE FROM BATCHHARBOR_EXECUTION_NODE WHERE JOB_EXECUTION_ID IN (?, ?)", import2, export1);
+		jdbc.update("DELETE FROM " + PREFIX + "JOB_EXECUTION WHERE JOB_EXECUTION_ID IN (?, ?)", import2, export1);
+		Dashboard afterDelete = reader.read(since);
+		assertThat(afterDelete.jobs()).extracting(ExecutionSummary::id).containsExactly(cleanup1, import1);
+	}
+
+	@Test
+	void dashboardReaderHandlesEmptyDatabaseAndResyncsAfterInterval() {
+		AtomicReference<Instant> now = new AtomicReference<>(NOW);
+		Clock clock = new Clock() {
+			@Override
+			public ZoneId getZone() {
+				return ZoneOffset.UTC;
+			}
+
+			@Override
+			public Clock withZone(ZoneId zone) {
+				return this;
+			}
+
+			@Override
+			public Instant instant() {
+				return now.get();
+			}
+		};
+		ExecutionQueryRepository repo = new ExecutionQueryRepository(dataSource(),
+				DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), ZONE, Duration.ofSeconds(60), clock);
+		ExecutionQueryRepository.DashboardReader reader = repo.dashboardReader();
+		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
+		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
+
+		assertThat(reader.read(since).jobs()).isEmpty();
+		assertThat(reader.read(since).jobs()).isEmpty();
+
+		long first = this.batch.execution("import", "COMPLETED");
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::id).containsExactly(first);
+
+		long betaInstance = this.batch.instance("beta");
+		jdbc.update("INSERT INTO " + PREFIX + "JOB_EXECUTION (JOB_EXECUTION_ID, VERSION, JOB_INSTANCE_ID, "
+				+ "CREATE_TIME, START_TIME, END_TIME, STATUS, EXIT_CODE, EXIT_MESSAGE) VALUES (?, 0, ?, ?, ?, ?, 'COMPLETED', 'COMPLETED', '')",
+				105_000L, betaInstance, START, START, START.plusMinutes(1));
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::id).containsExactly(105_000L, first);
+
+		long alphaInstance = this.batch.instance("alpha");
+		jdbc.update("INSERT INTO " + PREFIX + "JOB_EXECUTION (JOB_EXECUTION_ID, VERSION, JOB_INSTANCE_ID, "
+				+ "CREATE_TIME, START_TIME, END_TIME, STATUS, EXIT_CODE, EXIT_MESSAGE) VALUES (?, 0, ?, ?, ?, ?, 'COMPLETED', 'COMPLETED', '')",
+				100_000L, alphaInstance, START, START, START.plusMinutes(1));
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::id).containsExactly(105_000L, first);
+
+		now.set(NOW.plus(Duration.ofMinutes(5)));
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::id)
+			.containsExactly(100_000L, 105_000L, first);
 	}
 
 	/** Otherwise the counts would contradict the list below them. */
