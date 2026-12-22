@@ -7,12 +7,12 @@ export interface Polled<T> {
 }
 
 /**
- * Polls while the tab is visible, preserving the last value on transient errors.
- * Pauses on 401/403 and retries on visibility change.
+ * Polls while the tab is visible and keeps the last value if a request fails.
+ * Stops on 401/403 until the tab becomes visible again.
  *
- * @param key triggers immediate reload on change; null disables polling
- * @param interval fixed delay or function of the latest response
- * @param version triggers reload on change while keeping previous data visible
+ * @param key reloads when it changes, or stops polling when null
+ * @param interval delay in ms, or a function of the latest response
+ * @param version reloads when it changes without clearing the previous data
  */
 export function usePolling<T>(
   key: string | null,
@@ -69,7 +69,6 @@ export function usePolling<T>(
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
     // load and interval may be new functions on every render, the key describes them.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, version])
 
   return state.key === key ? state : { data: null, error: null }
