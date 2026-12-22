@@ -145,7 +145,7 @@ class PlainApplicationConsoleTests extends AbstractConsoleTests {
 				.asString()
 				.startsWith("text/event-stream");
 			assertThat(stream.response().headers().firstValue("X-Accel-Buffering")).hasValue("no");
-			assertThat(stream.response().headers().firstValue("Cache-Control")).get().asString().contains("no-");
+			assertThat(stream.response().headers().firstValue("Cache-Control")).hasValue("no-cache, no-transform");
 			assertThat(stream.next().get("dashboard").propertyNames()).containsExactlyInAnyOrder("counts", "jobs",
 					"recent", "stuck");
 
