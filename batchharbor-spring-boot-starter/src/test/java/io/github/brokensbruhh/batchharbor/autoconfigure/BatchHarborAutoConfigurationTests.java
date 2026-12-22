@@ -34,7 +34,7 @@ class BatchHarborAutoConfigurationTests {
 
 	private final ApplicationContextRunner withoutBatch = new ApplicationContextRunner()
 		.withConfiguration(AutoConfigurations.of(BatchHarborAutoConfiguration.class,
-				BatchHarborWebAutoConfiguration.class));
+				BatchHarborWebAutoConfiguration.class, BatchHarborObservabilityAutoConfiguration.class));
 
 	private final ApplicationContextRunner withBatch = this.withoutBatch
 		.withBean(DataSource.class, () -> database("PostgreSQL"))
@@ -64,6 +64,10 @@ class BatchHarborAutoConfigurationTests {
 				.hasSingleBean(SecretMasker.class)
 				.hasSingleBean(NodeTrackingListener.class)
 				.hasSingleBean(AuditRepository.class)
+				.hasSingleBean(ActionService.class));
+		this.withBatch.withClassLoader(new FilteredClassLoader("io.micrometer", "org.springframework.boot.health"))
+			.run((context) -> assertThat(context).hasNotFailed()
+				.hasSingleBean(ExecutionQueryRepository.class)
 				.hasSingleBean(ActionService.class));
 	}
 

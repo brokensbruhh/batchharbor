@@ -2,6 +2,7 @@ package io.github.brokensbruhh.batchharbor.action;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -73,6 +74,8 @@ public class ActionService implements DisposableBean {
 
 	private final ExecutorService executor;
 
+	private final ActionListener listener;
+
 	private volatile boolean shuttingDown;
 
 	/**
@@ -82,6 +85,19 @@ public class ActionService implements DisposableBean {
 	public ActionService(JobRepository jobRepository, JobOperator jobOperator, JobLookup jobs,
 			ExecutionQueryRepository queries, NodeRepository nodes, AuditRepository audit, JobStarts jobStarts,
 			String nodeId, Duration staleAfter, int poolSize) {
+		this(jobRepository, jobOperator, jobs, queries, nodes, audit, jobStarts, nodeId, staleAfter, poolSize,
+				(type, outcome, duration) -> {
+				});
+	}
+
+	/**
+	 * @param nodeId id of this node
+	 * @param poolSize how many restarted jobs may run here at the same time
+	 * @param listener notified after each non-replayed action attempt
+	 */
+	public ActionService(JobRepository jobRepository, JobOperator jobOperator, JobLookup jobs,
+			ExecutionQueryRepository queries, NodeRepository nodes, AuditRepository audit, JobStarts jobStarts,
+			String nodeId, Duration staleAfter, int poolSize, ActionListener listener) {
 		this.jobRepository = jobRepository;
 		this.jobOperator = jobOperator;
 		this.jobs = jobs;
@@ -92,6 +108,7 @@ public class ActionService implements DisposableBean {
 		this.nodeId = nodeId;
 		this.staleAfter = staleAfter;
 		this.poolSize = poolSize;
+		this.listener = listener;
 		// Without a queue: a restart that waits for hours would surprise the operator.
 		this.executor = new ThreadPoolExecutor(0, poolSize, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
 				(task) -> new Thread(task, "batchharbor-restart"));
@@ -116,31 +133,73 @@ public class ActionService implements DisposableBean {
 		if (previous.isPresent()) {
 			return previous.get();
 		}
-		ActionDecision decision = check(request, load(request.executionId()));
-		previous = lock(request, decision.warning());
-		if (previous.isPresent()) {
-			return previous.get();
-		}
+		long started = System.nanoTime();
+		String outcome = null;
 		try {
-			perform(request);
+			ActionDecision decision = check(request, load(request.executionId()));
+			previous = lock(request, decision.warning());
+			if (previous.isPresent()) {
+				return previous.get();
+			}
+			try {
+				perform(request);
+			}
+			catch (ConfirmationRequiredException ex) {
+				// The risk appeared after the first check. Nothing is done yet, the user may still agree.
+				persist(() -> this.audit.cancel(request.key()));
+				outcome = "confirmation_required";
+				throw ex;
+			}
+			catch (ActionRejectedException ex) {
+				finish(request.key(), ActionStatus.REJECTED, ex.getMessage(), null);
+				outcome = "rejected";
+				throw ex;
+			}
+			catch (Exception ex) {
+				fail(request, ex);
+			}
+			catch (Error ex) {
+				fail(request, ex);
+				outcome = "failed";
+				throw ex;
+			}
+			ActionRecord record = this.audit.find(request.key()).orElseThrow();
+			ActionStatus status = record.status();
+			outcome = (status != null) ? status.name().toLowerCase(Locale.ROOT) : "unknown";
+			return record;
 		}
 		catch (ConfirmationRequiredException ex) {
-			// The risk appeared after the first check. Nothing is done yet, the user may still agree.
-			persist(() -> this.audit.cancel(request.key()));
+			if (outcome == null) {
+				outcome = "confirmation_required";
+			}
 			throw ex;
 		}
 		catch (ActionRejectedException ex) {
-			finish(request.key(), ActionStatus.REJECTED, ex.getMessage(), null);
+			if (outcome == null) {
+				outcome = "rejected";
+			}
 			throw ex;
 		}
-		catch (Exception ex) {
-			fail(request, ex);
-		}
-		catch (Error ex) {
-			fail(request, ex);
+		catch (RuntimeException ex) {
+			if (outcome == null) {
+				outcome = "failed";
+			}
 			throw ex;
 		}
-		return this.audit.find(request.key()).orElseThrow();
+		finally {
+			if (outcome != null) {
+				notifyListener(request.type(), outcome, Duration.ofNanos(System.nanoTime() - started));
+			}
+		}
+	}
+
+	private void notifyListener(ActionType type, String outcome, Duration duration) {
+		try {
+			this.listener.onAction(type, outcome, duration);
+		}
+		catch (RuntimeException ex) {
+			logger.debug("Action listener failed", ex);
+		}
 	}
 
 	private Optional<ActionRecord> findPrevious(ActionRequest request) {
@@ -425,6 +484,14 @@ public class ActionService implements DisposableBean {
 	@Override
 	public void destroy() {
 		this.executor.shutdown();
+	}
+
+	/** Callback notified after a fresh action attempt finishes. */
+	@FunctionalInterface
+	public interface ActionListener {
+
+		void onAction(ActionType type, String outcome, Duration duration);
+
 	}
 
 }

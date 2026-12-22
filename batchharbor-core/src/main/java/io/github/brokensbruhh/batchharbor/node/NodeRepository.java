@@ -106,6 +106,18 @@ public class NodeRepository {
 		return liveness("BATCHHARBOR_NODE n WHERE n.NODE_ID = ?", nodeId, staleAfter);
 	}
 
+	/** Counts nodes whose last heartbeat is within {@code staleAfter}. */
+	public long countLiveNodes(Duration staleAfter) {
+		Long count = this.jdbc
+			.sql("SELECT COUNT(*) FROM BATCHHARBOR_NODE n WHERE " + this.dialect.heartbeatAgeMillis()
+					+ " <= :staleAfter")
+			.param("staleAfter", staleAfter.toMillis())
+			.query(Long.class)
+			.optional()
+			.orElse(0L);
+		return (count != null) ? count : 0L;
+	}
+
 	private NodeLiveness liveness(String from, Object id, Duration staleAfter) {
 		return this.jdbc.sql("SELECT " + this.dialect.heartbeatAgeMillis() + " FROM " + from)
 			.param(id)
