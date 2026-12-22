@@ -11,8 +11,9 @@ export interface Polled<T> {
  * Stops on 401/403 until the tab becomes visible again.
  *
  * @param key reloads when it changes, or stops polling when null
- * @param interval delay in ms, or a function of the latest response
  * @param version reloads when it changes without clearing the previous data
+ * @param load fetches data for the current key
+ * @param interval delay in ms, or a function of the latest response
  */
 export function usePolling<T>(
   key: string | null,
@@ -24,47 +25,57 @@ export function usePolling<T>(
 
   useEffect(() => {
     if (key === null) {
+      setState((old) => (old.key === null && old.data === null && old.error === null ? old : { key: null, data: null, error: null }))
       return
     }
-    const abort = new AbortController()
+    let disposed = false
+    let current: AbortController | null = null
+    let seq = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     let pause = typeof interval === 'number' ? interval : 5000
 
     async function tick() {
       clearTimeout(timer)
+      current?.abort()
+      current = null
       if (document.hidden) {
         return
       }
+      const req = new AbortController()
+      current = req
+      const id = ++seq
       try {
-        const data = await load(abort.signal)
-        if (!abort.signal.aborted) {
-          setState({ key, data, error: null })
-          pause = typeof interval === 'number' ? interval : interval(data)
+        const data = await load(req.signal)
+        if (disposed || id !== seq || req.signal.aborted) {
+          return
         }
+        setState({ key, data, error: null })
+        pause = typeof interval === 'number' ? interval : interval(data)
       } catch (error) {
-        if (!abort.signal.aborted) {
-          setState((old) => ({ key, data: old.key === key ? old.data : null, error: error as Error }))
+        if (disposed || id !== seq || req.signal.aborted) {
+          return
         }
+        setState((old) => ({ key, data: old.key === key ? old.data : null, error: error as Error }))
         if (error instanceof SignedOutError || error instanceof ForbiddenError) {
           return
         }
       }
-      if (!abort.signal.aborted) {
+      if (!disposed && id === seq && !req.signal.aborted) {
         clearTimeout(timer)
         timer = setTimeout(tick, pause)
       }
     }
 
     function onVisibilityChange() {
-      if (!document.hidden) {
-        void tick()
-      }
+      void tick()
     }
 
     void tick()
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
-      abort.abort()
+      disposed = true
+      current?.abort()
+      current = null
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }

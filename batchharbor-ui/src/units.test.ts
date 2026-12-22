@@ -1,8 +1,8 @@
 import { parseRoute } from './route'
+import { runFingerprint } from './RunPage'
 import { stepState, toRows } from './steps'
-import type { Step } from './api'
+import { STATES, type Dashboard, type Execution, type Step } from './api'
 import { describe, expect, it } from 'vitest'
-import type { Execution } from './api'
 import { needAttention } from './ListPage'
 import { NO_FILTERS, parseHash, toHash, toQuery } from './filters'
 import { formatDuration } from './format'
@@ -162,4 +162,35 @@ it('partitions are one row, also when some were done by an earlier run', () => {
     ['p2', null],
     ['p10', 1],
   ])
+})
+
+describe('runFingerprint', () => {
+  const counts = Object.fromEntries(STATES.map((s) => [s, 0])) as Dashboard['counts']
+  const dash = (jobs: Execution[], recent: Execution[], stuck: Execution[] = []): Dashboard => ({
+    counts,
+    jobs,
+    recent: { items: recent, nextCursor: null },
+    stuck,
+  })
+
+  it('ignores unrelated executions and live heartbeat ticks, but tracks stuck heartbeats and new attempts', () => {
+    expect(runFingerprint(null, 6, 1)).toBeNull()
+
+    const run6 = execution({ id: 6, instanceId: 1, state: 'RUNNING', endedAt: null, node: { hostName: 'app-1', lastHeartbeatAt: hoursAgo(2) } })
+    const run6Beat = execution({ id: 6, instanceId: 1, state: 'RUNNING', endedAt: null, node: { hostName: 'app-1', lastHeartbeatAt: hoursAgo(1) } })
+    const other = execution({ id: 10, instanceId: 2, jobName: 'other', state: 'FAILED' })
+
+    const base = runFingerprint(dash([run6], [run6, other]), 6, 1)
+    expect(runFingerprint(dash([run6Beat, other], [other, run6Beat]), 6, 1)).toBe(base)
+
+    const run6Starting = execution({ id: 6, instanceId: 1, state: 'RUNNING', startedAt: null, endedAt: null, node: { hostName: 'app-1', lastHeartbeatAt: hoursAgo(2) } })
+    expect(runFingerprint(dash([run6Starting], [run6Starting]), 6, 1)).not.toBe(base)
+
+    const attempt9 = execution({ id: 9, instanceId: 1, state: 'RUNNING', endedAt: null })
+    expect(runFingerprint(dash([attempt9], [attempt9, run6]), 6, 1)).not.toBe(base)
+
+    const stuck1 = execution({ id: 6, instanceId: 1, state: 'STUCK', endedAt: null, node: { hostName: 'app-1', lastHeartbeatAt: hoursAgo(2) } })
+    const stuck2 = execution({ id: 6, instanceId: 1, state: 'STUCK', endedAt: null, node: { hostName: 'app-1', lastHeartbeatAt: hoursAgo(1) } })
+    expect(runFingerprint(dash([], [], [stuck1]), 6, 1)).not.toBe(runFingerprint(dash([], [], [stuck2]), 6, 1))
+  })
 })
