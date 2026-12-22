@@ -39,7 +39,8 @@ public class BatchHarborWebAutoConfiguration {
 	@Bean
 	LiveFeed batchHarborLiveFeed(ExecutionQueryRepository queries) {
 		Clock clock = Clock.systemUTC();
-		return new LiveFeed(() -> queries.findDashboard(clock.instant().minus(Duration.ofHours(24))), clock);
+		ExecutionQueryRepository.DashboardReader reader = queries.dashboardReader();
+		return new LiveFeed(() -> reader.read(clock.instant().minus(Duration.ofHours(24))), clock);
 	}
 
 	@Bean
