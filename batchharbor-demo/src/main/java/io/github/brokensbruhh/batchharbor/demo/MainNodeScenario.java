@@ -10,6 +10,7 @@ import io.github.brokensbruhh.batchharbor.action.ActionType;
 
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobExecutionException;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.repository.JobRepository;
@@ -142,7 +143,11 @@ class MainNodeScenario implements ApplicationRunner, ApplicationListener<Context
 						.toJobParameters());
 			return true;
 		}
-		catch (Exception ex) {
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return false;
+		}
+		catch (JobExecutionException | RuntimeException ex) {
 			return false;
 		}
 	}
