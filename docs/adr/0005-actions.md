@@ -1,62 +1,47 @@
-# ADR 0005. Действия: журнал как блокировка
+# ADR 0005. Action execution and database locking
 
-Дата: 22.12.2026. Статус: принято.
+Date: 2026-12-22. Status: Accepted.
 
-## Проблема
+## Problem
 
-Мы считали, что от двойного перезапуска защищает сам Spring Batch. Проверили: **не защищает**. Он сначала смотрит, работает ли джоба, и лишь потом, другой транзакцией, создаёт запуск. Если два человека нажмут «Перезапустить» одновременно, запустятся две копии, и обе отработают до конца. Тест `springBatchItselfRestartsTheSameExecutionTwice` повторяет это на PostgreSQL, MySQL и MariaDB.
+Spring Batch does not prevent duplicate concurrent restarts: it checks whether a job is running and creates the new execution in separate transactions. Two concurrent clicks on Restart launch two executions that both run to completion. `springBatchItselfRestartsTheSameExecutionTwice` reproduces this on PostgreSQL, MySQL, and MariaDB.
 
-## Решение
+## Decisions
 
-**Один запуск — одно действие.** Перед действием в `BATCHHARBOR_AUDIT` вставляется строка с номером запуска в колонке `ACTIVE_EXECUTION_ID`. Колонка уникальна, поэтому вторую такую строку база не примет. После действия колонка очищается. Работает на любом числе серверов, отдельный сервис блокировок не нужен.
+**One active action per execution.** Before executing an action, BatchHarbor inserts an `IN_PROGRESS` row into `BATCHHARBOR_AUDIT` with `ACTIVE_EXECUTION_ID = jobExecutionId`. Because `ACTIVE_EXECUTION_ID` has a `UNIQUE` constraint, concurrent requests across any number of nodes are rejected by the database without an external lock service. Once finished, `ACTIVE_EXECUTION_ID` is cleared to `NULL`.
 
-Порядок:
+Execution sequence:
 
-1. Ключ `Idempotency-Key` уже есть в журнале? Вернуть прежний результат.
-2. `ActionPolicy` разрешает? Если действие рискованное, нужно подтверждение: имя джобы.
-3. Занять запуск.
-4. **Проверить правила ещё раз**: пока занимали, всё могло измениться.
-5. Выполнить, записать результат, освободить.
+1. Check `Idempotency-Key` in `BATCHHARBOR_AUDIT`; if found, return the existing record.
+2. Validate against `ActionPolicy`; require `confirmation = jobName` when a warning applies.
+3. Acquire lock via `INSERT` into `BATCHHARBOR_AUDIT`.
+4. Re-validate `ActionPolicy` under the lock in case execution state changed.
+5. Run the `JobOperator` call, record the outcome, and clear `ACTIVE_EXECUTION_ID`.
 
-**Сервер умер посреди действия.** Блокировку снимает следующий желающий, но только если пульс того сервера просрочен.
+- If the node holding an `IN_PROGRESS` lock has an overdue heartbeat (`NodeLiveness.DEAD`), the next caller marks that lock `FAILED` and proceeds.
+- `JobOperator.restart` typically blocks until job completion, so restarts execute on a dedicated thread pool (`batchharbor.actions.pool-size`, no queue) and return as soon as `NodeTrackingListener.beforeJob` reports the new execution ID.
+- Actions default to disabled and require both `batchharbor.actions.enabled=true` and Spring Security with `BATCHHARBOR_OPERATOR` (checked via Servlet API).
+- If a risk appears between step 2 and step 4, the `IN_PROGRESS` row is deleted (`cancel()`) so the operator can confirm with the same `Idempotency-Key`.
+- If deserializing step metadata fails (e.g. missing class on this node), restarting a `STOPPED` execution requires confirmation instead of silently assuming no tasklets.
+- On startup, `heartbeat.stale-after` must be at least `2 * heartbeat.interval` so live nodes are never misclassified as dead between beats.
+- Audit and heartbeat writes run in dedicated `TransactionTemplate` transactions so `auto-commit=false` pools do not silently drop writes.
 
-**Перезапуск отвечает сразу.** `JobOperator.restart` обычно возвращается после конца джобы, поэтому джоба работает в своём пуле, а о старте сообщает слушатель. Ответ содержит номер нового запуска.
+## Concurrent schema initialization
 
-**Очереди у пула нет.** Если узел уже выполняет 4 перезапущенные джобы, следующий перезапуск отклоняется. Молча ждать несколько часов хуже.
+On PostgreSQL, `CREATE TABLE IF NOT EXISTS` fails if another node creates the same table concurrently. `SchemaInitializer` retries up to 10 times with linear backoff (`SchemaInitializerTests`). In production, use Flyway or Liquibase instead.
 
-**Права.** Действия выключены, пока не заданы `batchharbor.actions.enabled=true` и Spring Security. Нужна роль `BATCHHARBOR_OPERATOR`. Проверка идёт через Servlet API, поэтому подойдёт любой способ входа.
+## Workaround: `StopRequest` avoids step row lock conflicts
 
-**Риск появился уже после захвата.** Тогда действие отменяется без следа в журнале, а экран спрашивает подтверждение. Ключ остаётся свободным, и повтор с подтверждением проходит.
+Browser E2E testing caught occasional `FAILED` runs after clicking Stop.
 
-**Не смогли прочитать шаги.** Например, класс из сохранённых данных есть только на другом сервере. Перезапуск остановленной джобы тогда просит подтверждение, а не молчит.
+**Root cause in Spring Batch 6.1.1:** `JobOperator.stop` updates `BATCH_JOB_EXECUTION` and, when the `Job` bean is present in the same JVM, also updates running rows in `BATCH_STEP_EXECUTION` outside a single transaction. If a chunk step commits concurrently, one of the two fails with `OptimisticLockingFailureException`, marking a healthy job `FAILED` or failing the operator's Stop request.
 
-**Настройки проверяются при старте.** `stale-after` должен быть хотя бы вдвое больше `interval`. Иначе живой сервер между двумя сигналами считался бы мёртвым, и его джобу можно было бы запустить второй раз.
+**Fix:** `StopRequest` passes a shallow copy of `JobExecution` to `JobOperator.stop` dropping ordinary chunk steps (they already see the stop on chunk commit) and keeping only `StoppableTasklet` or steps overriding `StoppableStep.stop`. If Stop still hits a concurrency conflict after the execution is already `STOPPED`, the action is recorded as `SUCCEEDED`. Verified by `stopNeverBreaksAStepThatSavesItsProgress` (20 concurrent high-frequency chunk jobs across PostgreSQL, MySQL, and MariaDB).
 
-**Свои транзакции.** Журнал и пульс пишутся в явных транзакциях. Иначе при `hikari.auto-commit=false` записи молча терялись бы.
+**Consequence:** If a worker dies between Stop and chunk completion, the job is `STOPPED` while its step stays `STARTED`, which Spring Batch refuses to restart. `ActionPolicy` therefore permits `RECOVER` on a `STOPPED` execution when a step is still running and the node is dead.
 
-## Попутная находка: одновременный первый старт
+## Limitations
 
-`CREATE TABLE IF NOT EXISTS` в PostgreSQL падает, если другой узел в этот момент создаёт ту же таблицу. Одного повтора хватало, пока таблиц было две. С третьей столкновение может случиться дважды, и узел не стартует. Теперь до 10 попыток с паузой, тест `SchemaInitializerTests`. На продакшене лучше создавать таблицы через Flyway или Liquibase.
-
-## Что остаётся
-
-- Блокировка действует только между консолями BatchHarbor. Если в ту же миллисекунду джобу перезапустит планировщик или другой инструмент, две копии возможны.
-- Сервер, который завис больше чем на минуту и ожил ровно во время перезапуска, теоретически может создать вторую копию. Перед запуском он перепроверяет блокировку, поэтому окно очень короткое, но оно есть.
-- Если узел жив, но не смог записать результат действия даже после 10 попыток, запуск останется занят до перезапуска узла.
-- Текст ошибки перезапуска в журнал не попадает, только её тип: в тексте бывают параметры джобы.
-
-## Дополнение: Stop не трогает строку шага
-
-Дата: 22.12.2026. Нашёл браузерный тест: после Stop джоба изредка получала `Failed` вместо `Stopped`.
-
-**Причина в Spring Batch 6.1.1.** `JobOperator.stop` помечает запуск, а если джоба известна этому приложению, ещё и переписывает строку работающего шага. Шаг в этот момент сохраняет чанк, и один из двоих падает с `OptimisticLockingFailureException`: либо шаг (запуск становится `FAILED`), либо сам Stop (пользователь видит ошибку, хотя джоба остановилась). К тому же `stop` выполняется не в одной транзакции: в журнале Spring на уровне TRACE написано «This method is not transactional».
-
-**Решение.** BatchHarbor передаёт в `JobOperator.stop` копию запуска без работающих шагов (`StopRequest`). Отметки на запуске достаточно: шаг видит её, когда сохраняет чанк. Так же работает остановка с другого узла. Остаются только шаги, которым есть что прервать: `StoppableTasklet` и шаги со своим методом `stop`.
-
-Если Stop всё же упал на конфликте, но запуск уже `STOPPED`, действие считается выполненным.
-
-Проверка: `stopNeverBreaksAStepThatSavesItsProgress` останавливает 20 джоб, которые сохраняются непрерывно. До исправления тест падал за секунду на PostgreSQL, MySQL и MariaDB.
-
-**Ограничение:** для `StoppableTasklet` и шагов со своим `stop` конфликт по-прежнему возможен.
-
-**Следствие.** Если узел умрёт между Stop и концом чанка, запуск уже `STOPPED`, а шаг навсегда `STARTED`, и Spring Batch такой запуск не перезапускает. Поэтому `ActionPolicy` разрешает Recover и для остановленного запуска, если его шаг ещё числится работающим, а узел мёртв. Пока узел жив, Restart ждёт конца шага.
+- The lock only coordinates BatchHarbor consoles, not external schedulers restarting the same execution at the same millisecond.
+- A node stalled longer than `stale-after` (e.g. long GC pause) that wakes up mid-restart has a narrow split-brain window before `JobOperator.restart`.
+- Action failure messages store only the root exception class name to avoid leaking job parameters into the audit table.

@@ -25,6 +25,20 @@ docker compose up --build
 
 Open <http://localhost:8080> and sign in with `operator` / `operator` (or `viewer` / `viewer` for read-only access). The demo seeds completed, failed, running, stopped, and crashed-node executions. The crashed worker's job transitions to `STUCK` after 60 seconds without a heartbeat.
 
+Without Docker (uses embedded PostgreSQL on port `15432`, JDK 17+ required):
+
+```shell
+./mvnw spring-boot:test-run -pl batchharbor-demo -am
+# Windows PowerShell:
+.\mvnw.cmd spring-boot:test-run -pl batchharbor-demo -am
+```
+
+## Screenshots
+
+| Failure breakdown & expanded partitions | Action audit log | Mobile view (375px) |
+|---|---|---|
+| ![Failed partitioned step details](docs/images/run-partitions.png) | ![Action audit log](docs/images/audit-log.png) | ![Mobile console layout](docs/images/mobile.png) |
+
 ## Installation
 
 Requires Java 17+, Spring Boot 4.2 (Spring MVC), and PostgreSQL or MySQL.
@@ -74,13 +88,13 @@ Headless worker nodes (without Spring MVC) should also include the starter so th
 
 ## Features
 
-- **Stuck-job detection:** each node sends a periodic heartbeat; executions owned by silent nodes surface as `STUCK` instead of `RUNNING`.
+- **Stuck-job detection:** each node sends a periodic heartbeat; executions owned by silent nodes show up as `STUCK` instead of `RUNNING`.
 - **Failure breakdown:** root cause, failed step (including collapsed partitions), read/write/skip counters, job parameters, and previous attempts on one view.
 - **Guarded actions:** server-side `ActionPolicy` checks eligibility, warns on non-idempotent risks (e.g. restarting an interrupted tasklet), and uses a DB unique lock + `Idempotency-Key` so concurrent clicks only start a job once.
 - **Audit log:** records every operator action with username, timestamp, optional reason, and outcome.
 - **Graceful shutdown:** optionally stops running jobs before the datasource closes (`batchharbor.shutdown.stop-jobs=true`) so deployments don't leave runs stuck in `STARTED`.
 
-With 100,000 executions and 1,000,000 steps in the database, the list and run views render in ~35–45 ms ([benchmarks](docs/adr/0003-reading-metadata.md)).
+With 100,000 executions and 1,000,000 steps in the database, the list and run views render in ~35-45 ms ([benchmarks](docs/adr/0003-reading-metadata.md)).
 
 ## Architecture
 
@@ -98,7 +112,7 @@ flowchart LR
 
 BatchHarbor never writes to `BATCH_*` tables directly. All state transitions go through Spring Batch's `JobOperator`.
 
-Design notes and test findings are documented in [docs/adr](docs/adr) (in Russian). A few Spring Batch 6.1.1 edge cases covered by tests:
+Design notes, benchmarks, and test findings are documented in [docs/adr](docs/adr). A few Spring Batch 6.1.1 edge cases covered by tests:
 
 - `JobOperator.recover` does not check whether the job is still running and can break an active execution.
 - Concurrent `restart` calls for the same execution can launch duplicate runs.
@@ -106,20 +120,20 @@ Design notes and test findings are documented in [docs/adr](docs/adr) (in Russia
 
 ## Comparison
 
-| | BatchHarbor | [Seldon](https://github.com/ibrahimbayramli/seldon) | [spring-batch-dashboard](https://github.com/making/spring-batch-dashboard) |
-|---|---|---|---|
-| Focus | Spring Batch incidents & recovery | Scheduling (`@Scheduled`, Quartz, Batch) | Read-only history viewer |
-| Deployment | Embedded starter | Embedded starter | Standalone app |
-| Launch job / pause schedule | No | Yes | No |
-| Restart, stop, recover | Yes | Not documented | No (read-only) |
-| Crashed-node (`STUCK`) detection | Yes | Not documented | Not documented |
+| | BatchHarbor | [Seldon](https://github.com/ibrahimbayramli/seldon) | [spring-batch-dashboard](https://github.com/making/spring-batch-dashboard) | Micrometer + Grafana |
+|---|---|---|---|---|
+| Focus | Spring Batch incidents & recovery | Scheduling (`@Scheduled`, Quartz, Batch) | Read-only history viewer | Metrics, alerting, long-term trends |
+| Deployment | Embedded starter | Embedded starter | Standalone app | External observability stack |
+| Launch job / pause schedule | No | Yes | No | No |
+| Restart, stop, recover | Yes | Not documented | No (read-only) | No |
+| Crashed-node (`STUCK`) detection | Yes | Not documented | Not documented | Alerting via custom rules |
 
-Based on their READMEs as of December 2026. Use Seldon if you need schedule management; use `spring-batch-dashboard` if you only need a standalone read-only viewer without touching the host app.
+Based on their READMEs as of December 2026. Use Micrometer + Prometheus/Grafana for alerting and long-term metric trends (it pairs well alongside BatchHarbor). Use Seldon if you need schedule management; use `spring-batch-dashboard` if you only need a standalone read-only viewer without modifying the host app. Spring Cloud Data Flow is no longer maintained as open source.
 
 ## Security
 
 - Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.
-- Parameter values whose names match `password`, `secret`, `token`, `key`, etc. are masked in both the parameter list and error messages (extend via `batchharbor.masking.additional-keys`). Masking is best-effort; avoid passing secrets as job parameters.
+- Parameter values whose names match `password`, `secret`, `token`, `key`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). Audit `REASON` is masked by pattern (URL credentials, Bearer/JWT tokens, and `password=` / `secret=` / `token=` / `additional-keys` values). Masking won't catch everything, so don't put secrets in job parameters.
 - Without Spring Security, anyone with network access to the app can view the console.
 - All UI assets and fonts are bundled in the JAR with a strict CSP (no external requests).
 
@@ -152,7 +166,7 @@ Based on their READMEs as of December 2026. Use Seldon if you need schedule mana
 
 ## Development
 
-Bug reports and PRs are welcome in [issues](https://github.com/brokensbruhh/batchharbor/issues). Building and running the full test suite requires JDK 17+ and Docker (for MySQL Testcontainers):
+Open an issue or PR in [issues](https://github.com/brokensbruhh/batchharbor/issues) (see [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md)). Building and running the full test suite requires JDK 17+ and Docker (for MySQL Testcontainers):
 
 ```shell
 ./mvnw verify

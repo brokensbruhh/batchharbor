@@ -1,59 +1,57 @@
-# ADR 0001. Действия над джобами и две JVM
+# ADR 0001. Job actions and two-JVM behavior
 
-Дата: 22.12.2026. Статус: принято.
+Date: 2026-12-22. Status: Accepted.
 
-Проверено на Spring Batch 6.1.1, Spring Boot 4.2.1, PostgreSQL, MySQL 8.4 и MariaDB 11.4 (с драйвером и схемой MySQL). Тесты запускают вторую настоящую JVM: `AbstractTwoJvmTests` в `batchharbor-demo`.
+Verified against Spring Batch 6.1.1, Spring Boot 4.2.1, PostgreSQL, MySQL 8.4, and MariaDB 11.4 (with the MySQL driver and schema). Integration tests spawn a second JVM via `AbstractTwoJvmTests` in `batchharbor-demo`.
 
-## Что показали тесты
+## Test findings
 
-| Вопрос | Результат |
+| Question | Result |
 |---|---|
-| Подключается ли слушатель ко всем джобам сам? | Да, через `BeanPostProcessor`, для наследников `AbstractJob`. Для других реализаций `Job` только пишем предупреждение |
-| Останавливает ли `stop` джобу в другой JVM? | Да, на границе чанка |
-| Продолжает ли restart с места остановки? | Да, все записи на месте, дублей нет |
-| Блокирует ли `JobOperator.restart` вызывающий поток? | Да, до конца джобы. Поэтому у нас свой пул |
-| Что остаётся после убийства JVM? | `STARTED` навсегда. Spring Batch отказывается перезапускать такой запуск |
-| Работает ли `recover` → `restart` после краша? | Да, все записи на месте, дублей нет |
+| Does the tracking listener attach to all jobs automatically? | Yes, via `BeanPostProcessor` for `AbstractJob` subclasses. Non-`AbstractJob` beans log a warning. |
+| Does `stop` halt a job running in another JVM? | Yes, at the next chunk boundary. |
+| Does `restart` resume from the last committed position? | Yes, no lost or duplicated records. |
+| Does `JobOperator.restart` block the calling thread? | Yes, until the job finishes. BatchHarbor runs restarts on a dedicated thread pool. |
+| What happens after a JVM crash (`kill -9` / `Runtime.halt`)? | The run remains `STARTED` indefinitely and Spring Batch refuses to restart it. |
+| Does `recover` followed by `restart` work after a crash? | Yes, all rows are processed without duplicates. |
 
-## Два неожиданных результата
+## Two unexpected behaviors
 
-**1. `STOPPED` появляется раньше, чем джоба остановилась.** `stop` сразу пишет в базу `STOPPED`, а другая JVM ещё дорабатывает чанк. Spring Batch в этот момент разрешает restart, и чанк обрабатывается дважды. В тесте дубль поймал первичный ключ, но письмо или HTTP-вызов ушли бы два раза.
+**1. `STOPPED` is written before the job actually stops.** `JobOperator.stop` immediately sets `STATUS = STOPPED` and `END_TIME`, while the worker JVM is still finishing its active chunk. Spring Batch already allows a `restart` in that window, causing duplicate processing of the in-flight chunk. A primary key catches it in tests, but external HTTP calls or emails would fire twice.
 
-**2. `recover` живой джобы её ломает.** Рабочая JVM падает с `OptimisticLockingFailureException`, запуск становится `UNKNOWN`. По исходникам Spring Batch не восстанавливает и не перезапускает `UNKNOWN`.
+**2. Calling `recover` on a live job corrupts its status.** The running JVM fails with `OptimisticLockingFailureException` and the execution transitions to `UNKNOWN`. Spring Batch refuses to recover or restart `UNKNOWN` executions.
 
-## Шаги-tasklet
+## Tasklet steps
 
-В тестах это один длинный tasklet без `StoppableTasklet`, который пишет вне транзакции шага.
+Tested with a long-running `Tasklet` (not `StoppableTasklet`) that writes outside the step transaction:
 
-- **Stop его не прерывает.** Tasklet дорабатывает до конца, но запуск остаётся `STOPPED`, и restart повторяет всю работу.
-- **`recover` и `restart` живого tasklet запускают его второй раз параллельно.** Каждый «вызов банка» в тесте ушёл дважды. Для чанков такого не было: там спасает конфликт версий.
+- **`stop` does not interrupt it.** The tasklet runs to completion, yet the execution ends in `STOPPED` and a subsequent `restart` repeats the entire tasklet.
+- **`recover` + `restart` on a live tasklet runs two copies concurrently.** Unlike chunk steps, there is no optimistic version conflict to abort the original execution.
 
-Вывод для UI: перед restart остановленного tasklet предупреждать, что он начнётся сначала.
+In the UI: warn and ask for confirmation before restarting an execution with an interrupted tasklet.
 
-## Одновременный старт на PostgreSQL
+## Concurrent job starts on PostgreSQL
 
-Spring Batch создаёт запуск в транзакции `SERIALIZABLE`. Если два узла стартуют **любые** джобы одновременно, PostgreSQL может отклонить один старт с `CannotAcquireLockException`. Запуск при этом не создаётся, джобу можно стартовать ещё раз.
+Spring Batch creates new job executions inside a `SERIALIZABLE` transaction. When two nodes start **any** jobs at the same instant, PostgreSQL can reject one with `CannotAcquireLockException`. No execution row is created, so retrying is safe only after verifying that no newer execution appeared (the same exception can also occur when a job finishes).
 
-Перезапуск создаёт запуск так же, поэтому кнопка «Перезапустить» тоже может получить этот отказ. Повторять его можно, только убедившись, что новый запуск не появился: такое же исключение возможно и в конце уже отработавшей джобы.
+## Decisions
 
-## Решения
+- Record true completion time in `BATCHHARBOR_EXECUTION_NODE.FINISHED_AT` from `afterJob`.
+- Block or require confirmation for `restart` while the owning node is alive and `FINISHED_AT` is null.
+- Allow `recover` only when the owning node is dead (or with explicit confirmation when unknown).
+- Run heartbeats and execution tracking without requiring Spring MVC, since worker nodes are often headless.
 
-- Момент настоящего завершения пишем сами: `BATCHHARBOR_EXECUTION_NODE.FINISHED_AT`, из `afterJob`.
-- Restart запрещён, пока узел жив, а `FINISHED_AT` пуст.
-- Recover разрешён, только если узел мёртв. Если узел неизвестен, отказываем.
-- Пульс и привязка к узлу работают и без веб-сервера: на рабочих узлах его часто нет.
+## Tradeoffs
 
-## Цена решений
+- If a DB error prevents writing `FINISHED_AT`, `restart` requires manual confirmation while the node stays alive.
+- A narrow race window remains between the liveness check and execution; `BATCHHARBOR_AUDIT.ACTIVE_EXECUTION_ID` blocks concurrent actions from the console.
 
-- Если `FINISHED_AT` не записался из-за сбоя базы, restart будет закрыт, пока узел жив. Нужен обход с подтверждением в UI.
-- Между проверкой узла и самим действием есть короткий зазор. Полностью его закрывает только блокировка в базе.
+## Not tested
 
-## Не проверено
+- Asynchronous `JobOperator` launch race ([spring-batch#5106](https://github.com/spring-projects/spring-batch/issues/5106)).
 
-- Асинхронный запуск ([spring-batch#5106](https://github.com/spring-projects/spring-batch/issues/5106)).
+## Partitioned steps and `@BatchDataSource`
 
-## Партиции и отдельная база
-
-- **Партиции.** Stop из другой JVM останавливает их на границе чанка, готовая партиция при перезапуске не повторяется. После гибели узла recover и restart завершают джобу: 240 строк из 240, ни одна не потеряна и не записана дважды.
-- **Партиции без чанков (tasklet)** при перезапуске начинают шаг заново, поэтому restart просит подтверждение.
-- **Отдельная база для метаданных** (`@BatchDataSource`): таблицы BatchHarbor создаются в ней, а не в бизнес-базе; карточка, restart и журнал работают.
+- **Partitions:** Cross-JVM `stop` halts active partitions at chunk boundaries; already-completed partitions are skipped on restart. After a worker crash, `recover` + `restart` completes all 240/240 rows without loss or duplication.
+- **Tasklet partitions:** Restarting repeats the partition from scratch and triggers a confirmation warning.
+- **Dedicated metadata database (`@BatchDataSource`):** `BATCHHARBOR_*` tables, reads, restarts, and audit logs use the batch datasource rather than the primary business datasource.

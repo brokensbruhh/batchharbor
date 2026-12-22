@@ -1,27 +1,20 @@
-# ADR 0008. Карточка запуска и действия
+# ADR 0008. Execution detail page and operator actions
 
-Дата: 22.12.2026. Статус: принято.
+Date: 2026-12-22. Status: Accepted.
 
-## Решения
+## Decisions
 
-**Экран не решает, что можно делать.** Кнопки, причины отказа и предупреждения приходят с сервера в `allowedActions`. Экран выбирает только порядок: главная кнопка одна, Abandon всегда в меню, потому что его нельзя отменить. Недоступное действие видно в меню вместе с причиной.
+- Button availability, denial reasons, and risk warnings come from `allowedActions` on `GET /api/executions/{id}`. The UI only controls layout order (one primary action button; `Abandon` is always kept in the secondary menu).
+- Risky actions require typing the exact job name. If a new risk appears while the dialog is open, the server returns `409 confirmation-required`, the dialog displays the new warning, and previously typed input is cleared.
+- An `Idempotency-Key` is generated when the dialog opens. On unclear failures (network drop, `5xx`, `408`, `429`), retrying sends the same key so the action can't run twice. On other `4xx` errors, the UI generates a new key.
+- Internal consoles often run over plain HTTP where `crypto.randomUUID()` and the Clipboard API are unavailable. Keys use `crypto.getRandomValues()`, and the copy button shows a message when clipboard access is blocked.
+- Spring Batch does not create step rows for steps skipped on restart. BatchHarbor looks up prior completed attempts (`doneEarlier`) and renders `"Not repeated, done in run <id>"`, matching Spring Batch's last-execution semantics per step name.
+- Steps named `step:partition` collapse into a single expandable row, sorting failed/stuck partitions ahead of completed ones and showing the failed partition name in the error header.
+- While a run detail page is open on an active job, the page polls `GET /api/executions/{id}` every 2 seconds rather than broadcasting step counters over the shared SSE feed.
+- Because Spring Batch overwrites `END_TIME` with the timestamp of `abandon`/`recover`, BatchHarbor prefers `FINISHED_AT` or the dead node's last heartbeat timestamp when computing execution duration.
 
-**Предупреждение требует ввести имя джобы.** Если риск появился, пока окно было открыто, сервер ответит `confirmation-required`, и окно покажет новое предупреждение.
+## Limitations
 
-**Повтор безопасен.** Ключ `Idempotency-Key` создаётся вместе с окном. Если ответ потерялся, следующая попытка уходит с тем же ключом, и действие не выполнится дважды. После ясного ответа сервера ключ новый.
-
-**Работает без HTTPS.** Консоли часто живут на внутренних адресах по HTTP, где у браузера нет `crypto.randomUUID()` и буфера обмена. Ключ создаётся через `crypto.getRandomValues()`. Кнопка копирования там честно говорит, что копировать нельзя.
-
-**Видно, что перезапуск не начал с нуля.** Spring Batch не создаёт записи для шагов, которые пропустил, и после перезапуска они просто исчезают из списка. Сервер находит их в прошлых попытках (`doneEarlier`), экран пишет «Not repeated, done in run 6». Как и Spring Batch, учитывает только последнее выполнение каждого шага.
-
-**Партиции — одна строка.** Она раскрывается по клику, проблемные партиции идут первыми. Ошибка называет упавшую партицию, а не общий шаг.
-
-**Счётчики работающей джобы запрашиваются раз в 2 секунды**, только пока карточка открыта. В общий поток они не входят: иначе каждая джоба слала бы сообщение всем вкладкам.
-
-**Действие не удлиняет запуск.** Abandon и Recover записывают в `END_TIME` момент действия, и джоба, упавшая за секунду, выглядела бы работавшей часами. BatchHarbor показывает своё время окончания, а для погибшего узла — последний пульс.
-
-## Ограничения
-
-- Экран говорит о перезапуске осторожно («normally skipped»): шаг с `allowStartIfComplete` повторится, а заранее это не видно.
-- Прогресса в процентах нет, видны только счётчики.
-- В журнале причина хранится так, как её ввёл пользователь. Пароли туда писать нельзя.
+- The restart dialog notes that completed steps are *normally* skipped (steps configured with `allowStartIfComplete=true` still re-run, which is not exposed in metadata tables).
+- No percentage progress estimate; exact read/write/skip/rollback counters are displayed instead.
+- Operator audit reasons are masked via `SecretMasker`, but credentials should still never be entered into audit comments.

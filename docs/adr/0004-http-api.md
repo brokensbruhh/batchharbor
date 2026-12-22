@@ -1,26 +1,26 @@
-# ADR 0004. API не зависит от настроек приложения
+# ADR 0004. Host-isolated HTTP API
 
-Дата: 22.12.2026. Статус: принято.
+Date: 2026-12-22. Status: Accepted.
 
-## Проблема
+## Problem
 
-BatchHarbor живёт внутри чужого приложения. Там могут быть глобальные настройки, которые меняют ответы всех контроллеров: `snake_case` в JSON, пропуск пустых полей, общая обёртка `{code, data}`, перехват всех исключений. Обычный `@RestController` подчинился бы им, и экран BatchHarbor сломался бы.
+BatchHarbor runs inside a host Spring Boot application that may customize global MVC behavior: `snake_case` JSON naming, omitting null fields, wrapping controller responses in `{code, data}`, or applying a global `@RestControllerAdvice`. A standard `@RestController` would inherit all of these and break the bundled UI.
 
-## Решение
+## Decisions
 
-- Маршруты через `RouterFunction`, а не контроллер, и свой `JsonMapper`. Тест `HostileApplicationConsoleTests` запускает приложение со всеми этими настройками сразу и с контроллером на `/**`.
-- Ошибки в формате Problem Details. Текст неожиданной ошибки идёт только в лог: в нём бывают SQL и имена серверов.
-- JSON описан отдельными классами, а не моделью запросов: внутренние изменения не ломают экран.
-- Веб-часть необязательна. На узле без веб-сервера стартер только шлёт пульс и следит за джобами.
+- Expose endpoints via functional `RouterFunction` routes and a private Jackson `JsonMapper`. Verified by `HostileApplicationConsoleTests` with conflicting JSON settings, response wrappers, global exception handlers, and a catch-all `/**` controller.
+- Return RFC 9457 Problem Details for errors. Unexpected exception messages stay in server logs to avoid leaking SQL or hostnames to the browser.
+- Separate `ApiModel` DTOs from internal query records so core refactors do not break the JSON contract.
+- Keep web auto-configuration optional (`@ConditionalOnWebApplication`) so headless worker nodes only run heartbeats and tracking.
 
-## Маскирование
+## Secret masking
 
-- Значение параметра скрывается, если в имени есть `password`, `secret`, `token`, `key` и подобные слова или слова из `batchharbor.masking.additional-keys`.
-- Эти же значения ищутся в текстах ошибок. Ещё скрываются записи вида `password=...`, `Bearer ...` и пароль внутри URL.
-- Это страховка, а не гарантия. Секрет с обычным именем или необычной записью останется виден.
+- Parameter values are masked when their name matches `password`, `secret`, `token`, `key`, `credential`, etc., or any substring configured in `batchharbor.masking.additional-keys`.
+- Matching values, `key=value` secret assignments, `Bearer`/`Basic` tokens, and credentials in URLs are also masked in `FAILURE_CAUSE`, `EXIT_MESSAGE`, and audit `REASON`.
+- Masking can't catch secrets under arbitrary names; don't put secrets in job parameters.
 
-## Последствия
+## Consequences
 
-- Без Spring Security чтение открыто всем, кто может обратиться к приложению. При старте об этом пишется предупреждение.
-- Со Spring Security смотреть может только пользователь с ролью `BATCHHARBOR_VIEWER` (`batchharbor.viewer-role`) или `BATCHHARBOR_OPERATOR`. Консоль проверяет это сама, поэтому забытый `permitAll()` её не откроет. Без роли доступны только страница без данных и `/session` с собственным именем.
-- Только Spring MVC. На WebFlux консоли не будет.
+- Without Spring Security, read endpoints are accessible to anyone who can reach the application (a startup warning is logged).
+- With Spring Security present, read endpoints enforce `BATCHHARBOR_VIEWER` (`batchharbor.viewer-role`) or `BATCHHARBOR_OPERATOR` directly inside `ConsoleApi`, even if the host app configured `anyRequest().permitAll()`. Only the static HTML shell and `/api/session` (returning the current username) remain accessible without a console role.
+- Servlet Spring MVC only; WebFlux is not supported.

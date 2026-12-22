@@ -1,34 +1,28 @@
-# ADR 0009. Остановка приложения и очистка узлов
+# ADR 0009. Graceful shutdown and node cleanup
 
-Дата: 22.12.2026. Статус: принято.
+Date: 2026-12-22. Status: Accepted.
 
-## Мягкая остановка
+## Graceful shutdown
 
-Джобы зависают в `STARTED` не только от аварий. Достаточно обычного выката: приложение закрывается, соединения с базой исчезают посреди чанка, и Spring Batch не может записать конец. Это показывает `GracefulStopTests.withoutItTheJobStaysStartedForever`.
+Executions get stuck in `STARTED` not only on hard crashes, but also on routine deployments when the datasource closes mid-chunk before Spring Batch can persist completion (`GracefulStopTests.withoutItTheJobStaysStartedForever`).
 
-**BatchHarbor останавливает джобы до того, как закроется база**, и ждёт, пока они сохранят место. После перезапуска джоба продолжает оттуда же. В демо контейнер с работающей джобой остановился за 1,4–1,7 с, запуск получил `STOPPED`.
+- `GracefulStop` signals active jobs on this JVM before datasource teardown and waits for them to commit and stop so they can resume from the saved position. In Docker Compose, a container with an active chunk job stopped in 1.4-1.7 s with status `STOPPED`.
+- `batchharbor.shutdown.stop-jobs` defaults to `false` so adding the starter doesn't change how the host app shuts down unless enabled. Jobs restarted via BatchHarbor's own thread pool are always stopped on shutdown.
+- Shutdown stops go through `ActionService` (same policy, lock, and audit log) under actor `BatchHarbor` with reason `"The application is shutting down"`.
+- Wait time is bounded by `batchharbor.shutdown.timeout` (default `20s`). Standard tasklets cannot be interrupted and may exceed the timeout, but the execution is still marked `STOPPED` (no `Recover` needed; subsequent `Restart` warns about full tasklet replay). Configure the timeout shorter than platform grace periods (Docker defaults to 10 s unless `stop_grace_period` is set; Kubernetes defaults to 30 s).
 
-**Чужие джобы — только по настройке** `batchharbor.shutdown.stop-jobs=true`. Приложение может само дожидаться конца своих джоб, и консоль не должна менять это молча. Джобы, перезапущенные из консоли, работают в пуле BatchHarbor и останавливаются всегда.
+## Node cleanup
 
-**Остановка идёт тем же путём, что и кнопка Stop**: те же правила, блокировка и журнал. В журнале это действие пользователя `BatchHarbor` с причиной «The application is shutting down».
+`NodeCleanup` prunes rows no longer referenced anywhere without touching Spring Batch tables or `BATCHHARBOR_AUDIT`:
 
-**Ожидание ограничено** `batchharbor.shutdown.timeout`, по умолчанию 20 с. Tasklet прервать нельзя, поэтому он может не успеть. Но и тогда запуск остаётся в `STOPPED`, а не в `STARTED`. Шаг при этом ещё числится работающим, поэтому сначала нужен Recover, потом Restart.
+- Deletes `BATCHHARBOR_EXECUTION_NODE` rows whose `JOB_EXECUTION_ID` no longer exists in `BATCH_JOB_EXECUTION` after `batchharbor.cleanup.retention` (default `30d`, disable with `batchharbor.cleanup.enabled=false`).
+- Deletes expired `BATCHHARBOR_NODE` rows that have no remaining `BATCHHARBOR_EXECUTION_NODE` links and no active `BATCHHARBOR_AUDIT` lock (`ACTIVE_EXECUTION_ID IS NOT NULL`), re-checking both `NOT EXISTS` predicates inside the `DELETE` transaction.
+- Reads candidate IDs in batches of 1,000 before deleting by primary key to avoid MySQL subquery table locks on `BATCH_JOB_EXECUTION`.
+- Runs 10 minutes after startup and once every 24 hours so short-lived worker pods skip cleanup.
 
-Время ожидания должно быть меньше, чем терпение платформы. Docker по умолчанию ждёт 10 с, Kubernetes — 30 с, Spring Boot — 30 с на фазу. Поэтому в `compose.yaml` демо стоит `stop_grace_period: 30s`.
+## Limitations
 
-## Очистка
-
-**Удаляем только то, чего никто не видит:** связь с узлом, если самого запуска уже нет в таблицах Spring Batch, и узлы, за которыми не числится ни одного запуска. Поэтому имя узла в старых запусках не пропадает, а зависшая джоба не становится «неизвестной».
-
-- Срок — 30 дней после последнего признака жизни, `batchharbor.cleanup.retention`. Выключить: `batchharbor.cleanup.enabled=false`.
-- Узел с незаконченным действием остаётся: пока он числится мёртвым, другой узел может снять его блокировку.
-- Сначала читаем номера, потом удаляем по ним порциями. `DELETE` с подзапросом в MySQL заблокировал бы таблицу, куда Spring Batch пишет ход работы.
-- Перед удалением узла условия проверяются ещё раз: он мог проснуться и взять джобу. Если его всё же удалили, следующий пульс зарегистрирует его снова.
-- Первый раз — через 10 минут после старта, потом раз в сутки. Процессы, которые живут меньше, ничего не чистят; этим занимается приложение с консолью.
-
-## Ограничения
-
-- Остановленная при выкате джоба сама не продолжается: её перезапускает человек или планировщик.
-- Если новая джоба стартует в последний момент, когда все остальные уже остановились, она может не попасть под остановку.
-- Журнал действий не чистится никогда.
-- Два приложения с разными префиксами таблиц в одной базе не поддерживаются: номера их запусков пересекаются.
+- Jobs stopped during deployment do not auto-resume; an operator or scheduler restarts them.
+- A job launched at the exact instant the last active job finishes stopping can miss the shutdown loop.
+- `BATCHHARBOR_AUDIT` is never pruned automatically.
+- Multiple apps sharing one database with different Spring Batch table prefixes are not supported because execution IDs can collide.

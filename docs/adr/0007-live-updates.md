@@ -1,52 +1,38 @@
-# ADR 0007. Живое обновление: SSE и одно чтение базы на всех
+# ADR 0007. Live updates via SSE with a shared poller
 
-Дата: 22.12.2026. Статус: принято.
+Date: 2026-12-22. Status: Accepted.
 
-## Задача
+## Problem
 
-Раньше каждая вкладка раз в 5 секунд делала 5 запросов. Консоль живёт внутри чужого приложения и читает его рабочую базу, поэтому сто открытых вкладок не должны стоить дороже одной.
+Client-side polling caused every open tab to issue 5 HTTP requests every 5 seconds against the host application's database. Opening 100 tabs should not impose 100x the database load of one tab.
 
-## Решения
+## Decisions
 
-**SSE, а не WebSocket.** Данные идут только от сервера. SSE — обычный HTTP-ответ: работают те же права, cookie и прокси, новая зависимость не нужна.
+- Use SSE instead of WebSocket. Updates are server-to-client only, and SSE runs over standard HTTP, inheriting Spring Security sessions, cookies, and reverse-proxy routing with no extra dependencies.
+- Run a single shared DB poller (`LiveFeed`): one background thread queries the database every 2 seconds only while at least one client is connected. Under slow DB responses, backoff scales to `9x` query duration (capped at 10 s) to keep console DB utilization under 10%.
+- Push a new snapshot only when the data changes (ignoring routine heartbeat timestamps and durations, which tick on the client). A dropped message is overwritten by the next snapshot.
+- Read counts, latest jobs, recent runs, and stuck runs inside a single `REPEATABLE READ` transaction so header counts cannot contradict the tables below.
+- Slow consumers drop intermediate snapshots and receive only the newest pending update.
+- Close streams after 5 minutes so reconnecting clients re-validate authentication and roles.
+- `LiveFeed` implements `SmartLifecycle` in the default phase so open SSE streams complete before Tomcat's 30 s shutdown wait (container stop dropped to ~1.1 s).
+- If a proxy buffers SSE for more than 5 seconds or the stream cap is reached, clients fall back to `GET /api/dashboard` (served from the shared snapshot with a 3 s wait cap so hung DB calls cannot exhaust servlet threads).
+- Read the stream with `fetch` instead of `EventSource`, which hides HTTP status codes and prevents the UI from distinguishing `401` (signed out) and `403` (missing role) from network drops.
+- Background tabs release SSE connections when hidden to preserve the browser's 6-connection HTTP/1.1 limit for the host app.
 
-**Один поток читает базу для всех.** Класс `LiveFeed` читает её раз в 2 секунды и только пока открыта хотя бы одна вкладка. Если база отвечает медленно, пауза растёт: консоль занимает не больше десятой части времени, но и не молчит дольше 10 секунд.
+## Measurements
 
-**Шлём весь первый экран, а не события.** Сообщение уходит, только если что-то изменилось. Потерянное сообщение ничего не ломает: следующее содержит всё. Прошедшее время и пульс живого узла изменением не считаются, длительность работающей джобы экран считает сам.
+Docker demo on PostgreSQL 17, DB read statements counted from PostgreSQL logs over 10 seconds (4 queries per snapshot):
 
-**Все части снимка — на один момент.** Счётчики и списки читаются в одной транзакции `REPEATABLE READ`. Иначе счётчик мог бы противоречить таблице под ним.
-
-**Медленная вкладка никого не задерживает.** У неё своя отправка и место для одного, самого нового сообщения.
-
-**Поток живёт 5 минут.** Потом экран открывает новый, и сервер заново проверяет права. Если пользователь вышел, данные перестанут приходить самое позднее через это время.
-
-**Поток закрывается раньше веб-сервера.** Без этого Spring Boot при остановке ждал бы открытые вкладки 30 секунд. С этим контейнер остановился за 1,1 с.
-
-**Есть запасной путь.** Если за 5 секунд ничего не пришло (прокси копит ответ, занят лимит), экран спрашивает `/dashboard`. Это тот же общий снимок, поэтому базу такие запросы почти не нагружают. Ответа базы они ждут не больше 3 секунд, чтобы не занять потоки приложения.
-
-**`fetch`, а не `EventSource`.** `EventSource` не говорит, почему не подключился, и экран не отличил бы конец сеанса от сбоя сети.
-
-**Скрытая вкладка отпускает соединение.** По HTTP/1.1 браузер открывает к одному сайту всего шесть, и они нужны самому приложению.
-
-## Замеры
-
-Демо в Docker, PostgreSQL 17, чтения базы за 10 секунд взяты из журнала самой базы:
-
-| Открыто вкладок | Запросов на чтение |
+| Open tabs | DB read queries (10 s) |
 |---|---|
 | 0 | 0 |
-| 1 | около 21 (28 за 13 секунд) |
+| 1 | ~21 (28 in 13 s) |
 | 100 | 24 |
 
-Одно чтение — четыре запроса. Первое сообщение у ста одновременно открытых вкладок пришло не позже чем через 1,4 с. Остановка джобы появилась на экране через 0,1 с после ответа сервера; в худшем случае ждать около 2 с.
+With 100 concurrent tabs, initial snapshots arrived within 1.4 s. Job stop reflected in the UI ~0.1 s after the response (worst case ~2 s).
 
-## Что нашла живая проверка
+## Limitations
 
-- Запасной запрос ждал бы зависшую базу без ограничения. Сто вкладок могли занять сто потоков чужого приложения. Так появился предел в 3 секунды.
-- Пока база заморожена, экран ещё около 30 секунд пишет «Live»: столько пул соединений ждёт ответа. Потом появляется «No new data», а после разморозки экран сам возвращается к работе.
-
-## Ограничения
-
-- Не больше 200 потоков на одно приложение. Остальные вкладки работают через запасной путь, с задержкой до 5 секунд.
-- Закрытую вкладку сервер замечает, когда не может ей ничего отправить. Через прокси Docker это занимало до 25 секунд, и всё это время она считается открытой.
-- У каждого экземпляра приложения свой опрос. Пять экземпляров с открытыми вкладками — пять чтений раз в 2 секунды.
+- Soft cap of 200 concurrent SSE streams per JVM; additional tabs use the `/api/dashboard` fallback.
+- Behind Docker's proxy, closed tabs took up to 25 s to detect on write failure.
+- Polling is JVM-local: 5 application replicas with active viewers run 5 independent pollers.

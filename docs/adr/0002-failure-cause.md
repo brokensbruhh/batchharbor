@@ -1,17 +1,17 @@
-# ADR 0002. Причину падения сохраняем сами
+# ADR 0002. Recording root failure causes
 
-Дата: 22.12.2026. Статус: принято.
+Date: 2026-12-22. Status: Accepted.
 
-## Проблема
+## Problem
 
-Spring Batch пишет в `EXIT_MESSAGE` первые 2500 символов stack trace. Если падает чанк, наверху стоит обёртка `FatalStepExecutionException: Unable to process chunk`, и настоящая причина в эти 2500 символов не попадает. В демо текста «has no IBAN» не было ни в `BATCH_JOB_EXECUTION`, ни в `BATCH_STEP_EXECUTION`. Консоль, которая читает только эти таблицы, не может объяснить падение.
+Spring Batch truncates `EXIT_MESSAGE` to the first 2,500 characters of the stack trace. When a chunk fails, those 2,500 characters get filled up by the outer `FatalStepExecutionException: Unable to process chunk` wrapper, cutting off the actual root cause. In the demo, `"has no IBAN"` did not appear in either `BATCH_JOB_EXECUTION` or `BATCH_STEP_EXECUTION`. A console reading only `BATCH_*` tables cannot explain why the job failed.
 
-## Решение
+## Decision
 
-Слушатель в `afterJob` берёт исключения из памяти, находит корневые причины и пишет их в `BATCHHARBOR_EXECUTION_NODE.FAILURE_CAUSE`, до 2000 символов.
+`NodeTrackingListener.afterJob` extracts the root causes from `JobExecution.getAllFailureExceptions()`, masks sensitive parameter values and credential patterns via `SecretMasker`, truncates to 2,000 characters, and stores the result in `BATCHHARBOR_EXECUTION_NODE.FAILURE_CAUSE`.
 
-## Последствия
+## Consequences
 
-- Причина есть только у запусков, выполненных с подключённым BatchHarbor. Для старых показываем `EXIT_MESSAGE`.
-- После краша JVM причины нет: `afterJob` не вызывается.
-- Текст исключения может содержать личные данные, как и `EXIT_MESSAGE`, поэтому это поле тоже проходит через `SecretMasker`.
+- Root failure causes are available only for executions run with BatchHarbor attached. Older runs fall back to `EXIT_MESSAGE`.
+- After a hard JVM crash, `afterJob` does not run, so `FAILURE_CAUSE` remains null.
+- Exception messages can still contain sensitive data not matched by `SecretMasker`; masking runs both before saving to the DB and when building API responses.
