@@ -136,7 +136,18 @@ public class ActionService implements DisposableBean {
 		long started = System.nanoTime();
 		String outcome = null;
 		try {
-			ActionDecision decision = check(request, load(request.executionId()));
+			ActionDecision decision;
+			try {
+				decision = check(request, load(request.executionId()));
+			}
+			catch (ActionRejectedException ex) {
+				// Another thread with the same key may have already finished this action.
+				Optional<ActionRecord> concurrent = findPrevious(request);
+				if (concurrent.isPresent()) {
+					return concurrent.get();
+				}
+				throw ex;
+			}
 			previous = lock(request, decision.warning());
 			if (previous.isPresent()) {
 				return previous.get();
