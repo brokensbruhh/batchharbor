@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+
+import org.springframework.http.HttpStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -38,13 +41,17 @@ class LiveFeedTests {
 	private LiveFeed feed = feed(LONG, LONG);
 
 	private LiveFeed feed(Duration idle, Duration maxAge) {
+		return feed(idle, maxAge, 200);
+	}
+
+	private LiveFeed feed(Duration idle, Duration maxAge, int maxClients) {
 		return new LiveFeed(() -> {
 			this.reads.incrementAndGet();
 			if (this.databaseIsDown) {
 				throw new IllegalStateException("connection refused");
 			}
 			return this.dashboard;
-		}, Clock.systemUTC(), new LiveFeed.Timing(Duration.ofMillis(50), idle, maxAge));
+		}, Clock.systemUTC(), new LiveFeed.Timing(Duration.ofMillis(50), idle, maxAge), maxClients);
 	}
 
 	@AfterEach
@@ -193,6 +200,71 @@ class LiveFeedTests {
 		this.feed.connect(late);
 		await().until(() -> late.closed);
 		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.stream());
+	}
+
+	@Test
+	void rejectsClientsAboveLimitUntilOneLeaves() {
+		this.feed.destroy();
+		this.feed = feed(LONG, LONG, 2);
+		LiveFeed.Client first = this.feed.connect(new Console());
+		Console second = new Console();
+		this.feed.connect(second);
+		assertThat(this.feed.openStreams()).isEqualTo(2);
+
+		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.connect(new Console()))
+			.extracting(ApiException::status)
+			.isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.stream())
+			.extracting(ApiException::status)
+			.isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+		first.close();
+		assertThat(this.feed.openStreams()).isEqualTo(1);
+		this.feed.connect(new Console());
+		assertThat(this.feed.openStreams()).isEqualTo(2);
+
+		second.gone = true;
+		this.dashboard = running(2, Duration.ZERO);
+		await().until(() -> this.feed.openStreams() == 1);
+		this.feed.connect(new Console());
+		assertThat(this.feed.openStreams()).isEqualTo(2);
+	}
+
+	@Test
+	void concurrentConnectsStayWithinLimit() throws Exception {
+		this.feed.destroy();
+		int limit = 5;
+		int callers = 30;
+		this.feed = feed(LONG, LONG, limit);
+		CountDownLatch start = new CountDownLatch(1);
+		CountDownLatch done = new CountDownLatch(callers);
+		AtomicInteger accepted = new AtomicInteger();
+		AtomicInteger rejected = new AtomicInteger();
+		for (int i = 0; i < callers; i++) {
+			new Thread(() -> {
+				try {
+					start.await();
+					this.feed.connect(new Console());
+					accepted.incrementAndGet();
+				}
+				catch (ApiException ex) {
+					if (ex.status() == HttpStatus.SERVICE_UNAVAILABLE) {
+						rejected.incrementAndGet();
+					}
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+				}
+				finally {
+					done.countDown();
+				}
+			}).start();
+		}
+		start.countDown();
+		assertThat(done.await(10, TimeUnit.SECONDS)).isTrue();
+		assertThat(accepted).hasValue(limit);
+		assertThat(rejected).hasValue(callers - limit);
+		assertThat(this.feed.openStreams()).isEqualTo(limit);
 	}
 
 	private static final class Console implements LiveFeed.Connection {

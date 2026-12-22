@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ActionBar } from './actions'
 import { ActionTable } from './ActionTable'
-import { ApiError, get, type ActionList, type Details, type Execution } from './api'
+import { ApiError, get, type ActionList, type Dashboard, type Details, type Execution } from './api'
 import { ExecutionTable, StateLabel } from './ExecutionTable'
 import { durationOf, formatDuration, formatFull, formatStart, isActive } from './format'
 import { LoadError } from './LoadError'
@@ -20,12 +20,86 @@ interface RunPageProps {
   denial: string | null
 }
 
+/** Fingerprints dashboard entries for this run or its job instance so unrelated updates skip refetches. */
+export function runFingerprint(dashboard: Dashboard | null, id: number, instanceId: number | null): string | null {
+  if (!dashboard) {
+    return null
+  }
+  const byId = new Map<number, Execution>()
+  for (const list of [dashboard.jobs, dashboard.recent.items, dashboard.stuck]) {
+    for (const it of list) {
+      if (it.id === id || (instanceId !== null && it.instanceId === instanceId)) {
+        byId.set(it.id, it)
+      }
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => a.id - b.id)
+    .map((it) => {
+      const heartbeat = it.state === 'STUCK' ? (it.node?.lastHeartbeatAt ?? '') : ''
+      return `${it.id}|${it.state}|${it.startedAt ?? ''}|${it.endedAt ?? ''}|${it.node?.hostName ?? ''}|${heartbeat}`
+    })
+    .join('\n')
+}
+
+function hasUnseenAttempt(dashboard: Dashboard, instanceId: number, attempts: Execution[]): boolean {
+  const known = new Set(attempts.map((it) => it.id))
+  for (const list of [dashboard.jobs, dashboard.recent.items, dashboard.stuck]) {
+    for (const it of list) {
+      if (it.instanceId === instanceId && !known.has(it.id)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 export function RunPage({ id, live, now, denial }: RunPageProps) {
   const [changes, setChanges] = useState(0)
-  const version = live.version + changes
+  const [liveChanges, setLiveChanges] = useState(0)
+  const version = liveChanges + changes
   const { data, error } = usePolling(`run/${id}`, version, (signal) => get<Details>('executions/' + id, signal), pauseAfter)
   const log = usePolling(`run/${id}/log`, version, (signal) => get<ActionList>(`audit?size=50&execution=${id}`, signal))
+  const instanceId = data?.execution.instanceId ?? null
+  const fingerprint = runFingerprint(live.dashboard, id, instanceId)
+  const idFingerprint = runFingerprint(live.dashboard, id, null)
+  const unseenAttempt =
+    live.dashboard !== null && instanceId !== null && data !== null && hasUnseenAttempt(live.dashboard, instanceId, data.attempts)
+  const seen = useRef<{ id: number; instanceId: number | null; fingerprint: string | null }>({
+    id,
+    instanceId: null,
+    fingerprint: null,
+  })
   const jobName = data?.execution.jobName
+
+  useEffect(() => {
+    const prev = seen.current
+    if (prev.id !== id) {
+      seen.current = { id, instanceId, fingerprint }
+      return
+    }
+    if (fingerprint === null) {
+      return
+    }
+    if (prev.fingerprint === null) {
+      seen.current = { id, instanceId, fingerprint }
+      if (unseenAttempt) {
+        setLiveChanges((it) => it + 1)
+      }
+      return
+    }
+    if (prev.instanceId === null && instanceId !== null) {
+      seen.current = { id, instanceId, fingerprint }
+      if (idFingerprint !== prev.fingerprint || unseenAttempt) {
+        setLiveChanges((it) => it + 1)
+      }
+      return
+    }
+    if (prev.fingerprint !== fingerprint) {
+      seen.current = { id, instanceId, fingerprint }
+      setLiveChanges((it) => it + 1)
+    }
+  }, [id, instanceId, fingerprint, idFingerprint, unseenAttempt])
 
   useEffect(() => {
     document.title = `${jobName ? jobName + ' ' : ''}#${id} – BatchHarbor`

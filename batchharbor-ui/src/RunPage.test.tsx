@@ -1,8 +1,9 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Action, ActionDecision, Details, Execution, Step } from './api'
+import { STATES, type Action, type ActionDecision, type Dashboard, type Details, type Execution, type Step, type Update } from './api'
 import { App } from './App'
+import { usePolling } from './usePolling'
 
 const START = '2026-12-22T10:00:00Z'
 
@@ -73,9 +74,27 @@ let sent: Sent[]
 let answers: (() => Response)[]
 let session: (() => Response) | null
 let poll: (() => Response) | null
+let requests: string[]
+let stream: ReadableStreamDefaultController<Uint8Array> | null
+let sseEnabled: boolean
+let initialDashboard: Dashboard | null
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function dashboardOf(items: Execution[]): Dashboard {
+  return {
+    counts: Object.fromEntries(STATES.map((state) => [state, items.filter((it) => it.state === state).length])) as Dashboard['counts'],
+    jobs: [...new Map([...items].reverse().map((it) => [it.jobName, it])).values()],
+    recent: { items, nextCursor: null },
+    stuck: items.filter((it) => it.state === 'STUCK'),
+  }
+}
+
+function pushDashboard(dashboard: Dashboard) {
+  const message: Update = { now: new Date().toISOString(), stale: false, dashboard }
+  stream!.enqueue(new TextEncoder().encode(`data:${JSON.stringify(message)}\n\n`))
 }
 
 function failedImport(change: Partial<Details> = {}): Details {
@@ -120,6 +139,10 @@ beforeEach(() => {
   sent = []
   answers = []
   log = []
+  requests = []
+  stream = null
+  sseEnabled = false
+  initialDashboard = null
   const second = execution(9, { state: 'COMPLETED' })
   runs = {
     6: failedImport(),
@@ -134,7 +157,10 @@ beforeEach(() => {
     }),
   }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    const { pathname, searchParams } = new URL(url, 'http://x/')
+    const { pathname, search, searchParams } = new URL(url, 'http://x/')
+    if (init.method !== 'POST') {
+      requests.push(pathname + search)
+    }
     if (init.method === 'POST') {
       const headers = new Headers(init.headers)
       sent.push({
@@ -144,6 +170,19 @@ beforeEach(() => {
         body: JSON.parse(init.body as string),
       })
       return answers.shift()!()
+    }
+    if (pathname === '/api/events' && sseEnabled) {
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller
+            if (initialDashboard) {
+              pushDashboard(initialDashboard)
+            }
+          },
+        }),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      )
     }
     if (pathname === '/api/session') {
       if (session) return session()
@@ -367,4 +406,95 @@ it('lists who did what', async () => {
   const [, rejected, restart] = within(table).getAllByRole('row')
   expect(cells(rejected!).slice(1)).toEqual(['operator', '#5, deleted', 'Rejected. It is completed', ''])
   expect(cells(restart!).slice(1)).toEqual(['operator', 'importPayments #6', 'Started run 9', '<b>bold</b>'])
+})
+
+it('does not refetch a run when an unrelated job changes in the live stream', async () => {
+  sseEnabled = true
+  const current = execution(6)
+  const other = execution(10, { instanceId: 2, jobName: 'cleanup', state: 'RUNNING', endedAt: null })
+  initialDashboard = dashboardOf([other, current])
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'importPayments #6' })).toBeTruthy()
+  expect(await screen.findByText('Live')).toBeTruthy()
+
+  const runRequests = () => requests.filter((it) => it === '/api/executions/6').length
+  const auditRequests = () => requests.filter((it) => it === '/api/audit?size=50&execution=6').length
+  expect(runRequests()).toBe(1)
+  expect(auditRequests()).toBe(1)
+
+  const otherDone = execution(10, { instanceId: 2, jobName: 'cleanup', state: 'COMPLETED' })
+  const newUnrelated = execution(11, { instanceId: 3, jobName: 'buildReports', state: 'RUNNING', endedAt: null })
+  await act(async () => {
+    pushDashboard(dashboardOf([newUnrelated, otherDone, current]))
+    await new Promise((r) => setTimeout(r, 20))
+  })
+  expect(runRequests()).toBe(1)
+  expect(auditRequests()).toBe(1)
+})
+
+it('refetches a run when the live stream changes it or adds an attempt for its instance', async () => {
+  sseEnabled = true
+  const current = execution(6)
+  initialDashboard = dashboardOf([current])
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'importPayments #6' })).toBeTruthy()
+  expect(await screen.findByText('Live')).toBeTruthy()
+
+  const abandoned = execution(6, { state: 'ABANDONED' })
+  runs[6] = failedImport({ execution: abandoned, attempts: [abandoned] })
+  await act(async () => {
+    pushDashboard(dashboardOf([abandoned]))
+  })
+  await waitFor(() => expect(requests.filter((it) => it === '/api/executions/6').length).toBe(2))
+  expect(requests.filter((it) => it === '/api/audit?size=50&execution=6').length).toBe(2)
+  expect(screen.getByText('Abandoned')).toBeTruthy()
+
+  const retry = execution(9, { instanceId: 1, state: 'RUNNING', endedAt: null })
+  runs[6] = failedImport({ execution: abandoned, attempts: [retry, abandoned] })
+  await act(async () => {
+    pushDashboard(dashboardOf([retry, abandoned]))
+  })
+  await waitFor(() => expect(requests.filter((it) => it === '/api/executions/6').length).toBe(3))
+  expect(await screen.findByRole('table', { name: 'Attempts' })).toBeTruthy()
+})
+
+it('aborts an in-flight poll on visibilitychange and ignores stale late responses', async () => {
+  const pending: { signal: AbortSignal; resolve: (value: string) => void }[] = []
+
+  function Probe({ pollKey }: { pollKey: string | null }) {
+    const { data } = usePolling<string>(
+      pollKey,
+      0,
+      (signal) =>
+        new Promise<string>((resolve) => {
+          pending.push({ signal, resolve })
+        }),
+      60_000,
+    )
+    return <p data-testid="value">{data ?? 'none'}</p>
+  }
+
+  const { rerender } = render(<Probe pollKey="probe" />)
+  await waitFor(() => expect(pending).toHaveLength(1))
+  expect(pending[0]!.signal.aborted).toBe(false)
+
+  document.dispatchEvent(new Event('visibilitychange'))
+  await waitFor(() => expect(pending).toHaveLength(2))
+  expect(pending[0]!.signal.aborted).toBe(true)
+  expect(pending[1]!.signal.aborted).toBe(false)
+
+  await act(async () => {
+    pending[1]!.resolve('fresh')
+  })
+  expect(screen.getByTestId('value').textContent).toBe('fresh')
+
+  await act(async () => {
+    pending[0]!.resolve('stale')
+  })
+  expect(screen.getByTestId('value').textContent).toBe('fresh')
+
+  rerender(<Probe pollKey={null} />)
+  expect(screen.getByTestId('value').textContent).toBe('none')
+  rerender(<Probe pollKey="probe" />)
+  expect(screen.getByTestId('value').textContent).toBe('none')
 })

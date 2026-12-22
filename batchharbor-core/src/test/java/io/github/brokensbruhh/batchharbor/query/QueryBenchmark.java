@@ -130,6 +130,9 @@ class QueryBenchmark {
 		result.put("details", median(() -> queries.findExecution(50_000)));
 		result.put("overview", median(() -> queries.countByState(dayAgo)));
 		result.put("jobs", median(queries::findLatestExecutionOfEachJob));
+		result.put("dashboard (full)", median(() -> queries.findDashboard(dayAgo)));
+		ExecutionQueryRepository.DashboardReader reader = queries.dashboardReader();
+		result.put("dashboard (reader)", median(() -> reader.read(dayAgo)));
 		return result;
 	}
 

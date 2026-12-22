@@ -39,6 +39,7 @@ record UnbufferedResponse(ServerResponse stream) implements ServerResponse {
 	public @Nullable ModelAndView writeTo(HttpServletRequest request, HttpServletResponse response, Context context)
 			throws ServletException, IOException {
 		response.setHeader("X-Accel-Buffering", "no");
+		response.setHeader("Cache-Control", "no-cache, no-transform");
 		return this.stream.writeTo(request, response, context);
 	}
 
