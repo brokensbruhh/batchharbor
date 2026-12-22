@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ForbiddenError, SignedOutError } from './api'
 
 export interface Polled<T> {
@@ -22,6 +22,11 @@ export function usePolling<T>(
   interval: number | ((data: T) => number) = 30_000,
 ): Polled<T> {
   const [state, setState] = useState<Polled<T> & { key: string | null }>({ key, data: null, error: null })
+  const latest = useRef({ load, interval })
+
+  useEffect(() => {
+    latest.current = { load, interval }
+  })
 
   useEffect(() => {
     if (key === null) {
@@ -32,7 +37,8 @@ export function usePolling<T>(
     let current: AbortController | null = null
     let seq = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    let pause = typeof interval === 'number' ? interval : 5000
+    const initial = latest.current.interval
+    let pause = typeof initial === 'number' ? initial : 5000
 
     async function tick() {
       clearTimeout(timer)
@@ -45,12 +51,13 @@ export function usePolling<T>(
       current = req
       const id = ++seq
       try {
-        const data = await load(req.signal)
+        const data = await latest.current.load(req.signal)
         if (disposed || id !== seq || req.signal.aborted) {
           return
         }
         setState({ key, data, error: null })
-        pause = typeof interval === 'number' ? interval : interval(data)
+        const next = latest.current.interval
+        pause = typeof next === 'number' ? next : next(data)
       } catch (error) {
         if (disposed || id !== seq || req.signal.aborted) {
           return
@@ -79,7 +86,6 @@ export function usePolling<T>(
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-    // load and interval may be new functions on every render, the key describes them.
   }, [key, version])
 
   return state.key === key ? state : { data: null, error: null }
