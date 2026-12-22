@@ -5,9 +5,11 @@ import java.sql.SQLException;
 import javax.sql.DataSource;
 
 import io.github.brokensbruhh.batchharbor.action.ActionService;
+import io.github.brokensbruhh.batchharbor.action.AuditRepository;
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
+import io.github.brokensbruhh.batchharbor.node.NodeTrackingListener;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,6 +23,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.batch.jdbc.autoconfigure.BatchDataSource;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.web.servlet.function.RouterFunction;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
@@ -54,9 +57,14 @@ class BatchHarborAutoConfigurationTests {
 	void configuresQueriesAndActionsWithoutAWebApplication() {
 		this.withBatch.run((context) -> assertThat(context).hasSingleBean(ExecutionQueryRepository.class)
 			.hasSingleBean(ActionService.class)
-			.doesNotHaveBean(SecretMasker.class));
+			.hasSingleBean(SecretMasker.class)
+			.doesNotHaveBean(RouterFunction.class));
 		this.withBatch.withClassLoader(new FilteredClassLoader("org.springframework.web", "jakarta.servlet"))
-			.run((context) -> assertThat(context).hasSingleBean(ExecutionQueryRepository.class));
+			.run((context) -> assertThat(context).hasSingleBean(ExecutionQueryRepository.class)
+				.hasSingleBean(SecretMasker.class)
+				.hasSingleBean(NodeTrackingListener.class)
+				.hasSingleBean(AuditRepository.class)
+				.hasSingleBean(ActionService.class));
 	}
 
 	@Test

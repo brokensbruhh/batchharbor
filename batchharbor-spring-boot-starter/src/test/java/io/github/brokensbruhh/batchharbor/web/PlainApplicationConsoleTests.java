@@ -8,6 +8,7 @@ import java.util.concurrent.Callable;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -91,6 +92,17 @@ class PlainApplicationConsoleTests extends AbstractConsoleTests {
 		assertThat(token.get("masked").asBoolean()).isTrue();
 		assertThat(details.get("parameters").get(1).get("value").asString()).isEqualTo("1");
 		assertThat(details.get("parameters").get(1).get("masked").asBoolean()).isFalse();
+	}
+
+	@Test
+	void hidesSecretsInSavedFailureCause(@Autowired NodeRepository nodes) throws Exception {
+		long id = run(this.leaking,
+				new JobParametersBuilder().addString("apiToken", "tok-db-secret")
+					.addLong("number", 2L)
+					.toJobParameters())
+			.getId();
+
+		assertThat(nodes.findFailureCause(id)).hasValue("IllegalStateException: Bank rejected ****** with password=******");
 	}
 
 	@Test

@@ -9,6 +9,7 @@ import io.github.brokensbruhh.batchharbor.action.ActionService;
 import io.github.brokensbruhh.batchharbor.action.AuditRepository;
 import io.github.brokensbruhh.batchharbor.action.GracefulStop;
 import io.github.brokensbruhh.batchharbor.cleanup.NodeCleanup;
+import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
@@ -80,9 +81,15 @@ public class BatchHarborAutoConfiguration {
 
 	@Bean
 	@ConditionalOnMissingBean
+	SecretMasker batchHarborSecretMasker(BatchHarborProperties properties) {
+		return new SecretMasker(properties.masking().additionalKeys());
+	}
+
+	@Bean
+	@ConditionalOnMissingBean
 	NodeTrackingListener batchHarborNodeTrackingListener(NodeRepository repository, NodeHeartbeat heartbeat,
-			JobStarts jobStarts) {
-		return new NodeTrackingListener(repository, heartbeat, jobStarts);
+			JobStarts jobStarts, SecretMasker masker) {
+		return new NodeTrackingListener(repository, heartbeat, jobStarts, masker);
 	}
 
 	@Bean
@@ -99,8 +106,8 @@ public class BatchHarborAutoConfiguration {
 	@Bean
 	@ConditionalOnMissingBean
 	AuditRepository batchHarborAuditRepository(DataSource dataSource, DatabaseDialect dialect,
-			@BatchDataSource ObjectProvider<DataSource> batchDataSource) {
-		return new AuditRepository(batchDataSource.getIfAvailable(() -> dataSource), dialect);
+			@BatchDataSource ObjectProvider<DataSource> batchDataSource, SecretMasker masker) {
+		return new AuditRepository(batchDataSource.getIfAvailable(() -> dataSource), dialect, masker);
 	}
 
 	@Bean

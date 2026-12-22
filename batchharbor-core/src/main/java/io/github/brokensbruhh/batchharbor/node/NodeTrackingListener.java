@@ -1,5 +1,8 @@
 package io.github.brokensbruhh.batchharbor.node;
 
+import java.util.List;
+
+import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
@@ -20,10 +23,18 @@ public class NodeTrackingListener implements JobExecutionListener {
 
 	private final JobStarts jobStarts;
 
+	private final SecretMasker masker;
+
 	public NodeTrackingListener(NodeRepository repository, NodeHeartbeat heartbeat, JobStarts jobStarts) {
+		this(repository, heartbeat, jobStarts, new SecretMasker(List.of()));
+	}
+
+	public NodeTrackingListener(NodeRepository repository, NodeHeartbeat heartbeat, JobStarts jobStarts,
+			SecretMasker masker) {
 		this.repository = repository;
 		this.heartbeat = heartbeat;
 		this.jobStarts = jobStarts;
+		this.masker = masker;
 	}
 
 	@Override
@@ -45,7 +56,7 @@ public class NodeTrackingListener implements JobExecutionListener {
 	@Override
 	public void afterJob(JobExecution jobExecution) {
 		try {
-			this.repository.markFinished(jobExecution.getId(), FailureCause.of(jobExecution));
+			this.repository.markFinished(jobExecution.getId(), FailureCause.of(jobExecution, this.masker));
 		}
 		catch (RuntimeException ex) {
 			logger.warn("BatchHarbor could not record the end of job execution " + jobExecution.getId() + ": "

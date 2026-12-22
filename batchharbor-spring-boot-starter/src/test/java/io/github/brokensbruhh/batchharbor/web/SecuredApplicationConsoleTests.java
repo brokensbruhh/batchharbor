@@ -10,11 +10,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
@@ -91,6 +93,27 @@ class SecuredApplicationConsoleTests extends AbstractConsoleTests {
 		PlainApplicationConsoleTests.assertProblem(again, 409);
 		assertThat(ConsoleClient.parse(again).get("code").asString()).isEqualTo("rejected");
 		assertThat(allowedAction(this.operator, "RESTART").get("reason").asString()).contains("already been restarted");
+	}
+
+	@Test
+	void hidesSecretsInSavedReason(@Autowired JdbcTemplate jdbc) throws Exception {
+		String key = key();
+		String body = "{\"type\": \"RESTART\", \"reason\": \"retry with password=hunter2 and Bearer eyJhbGciOi.J9-x_y\"}";
+
+		HttpResponse<String> response = act(this.operator, key, body);
+
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+		assertThat(response.body()).doesNotContain("hunter2", "eyJhbGciOi.J9-x_y");
+
+		String stored = jdbc.queryForObject("SELECT REASON FROM BATCHHARBOR_AUDIT WHERE ACTION_KEY = ?", String.class,
+				key);
+		assertThat(stored).isEqualTo("retry with password=****** and Bearer ******");
+
+		HttpResponse<String> auditResponse = this.viewer.get("/audit?execution=" + this.failed);
+		assertThat(auditResponse.statusCode()).isEqualTo(200);
+		assertThat(auditResponse.body()).doesNotContain("hunter2", "eyJhbGciOi.J9-x_y");
+		assertThat(ConsoleClient.parse(auditResponse).get("items").get(0).get("reason").asString())
+			.isEqualTo("retry with password=****** and Bearer ******");
 	}
 
 	@Test

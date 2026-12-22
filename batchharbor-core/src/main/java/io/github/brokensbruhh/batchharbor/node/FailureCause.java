@@ -1,11 +1,14 @@
 package io.github.brokensbruhh.batchharbor.node;
 
+import java.util.List;
 import java.util.stream.Collectors;
 
+import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.core.NestedExceptionUtils;
 
 /**
@@ -19,7 +22,7 @@ final class FailureCause {
 	private FailureCause() {
 	}
 
-	static @Nullable String of(JobExecution jobExecution) {
+	static @Nullable String of(JobExecution jobExecution, SecretMasker masker) {
 		if (jobExecution.getStatus() == BatchStatus.STOPPED) {
 			return null;
 		}
@@ -32,7 +35,22 @@ final class FailureCause {
 		if (causes.isEmpty()) {
 			return null;
 		}
-		return (causes.length() > MAX_LENGTH) ? causes.substring(0, MAX_LENGTH) : causes;
+		String masked = masker.maskText(causes, sensitiveValues(jobExecution.getJobParameters(), masker));
+		if (masked == null) {
+			return null;
+		}
+		return (masked.length() > MAX_LENGTH) ? masked.substring(0, MAX_LENGTH) : masked;
+	}
+
+	private static List<String> sensitiveValues(@Nullable JobParameters parameters, SecretMasker masker) {
+		if (parameters == null) {
+			return List.of();
+		}
+		return parameters.parameters()
+			.stream()
+			.filter((parameter) -> masker.isSensitive(parameter.name()) && parameter.value() != null)
+			.map((parameter) -> String.valueOf(parameter.value()))
+			.toList();
 	}
 
 }

@@ -20,7 +20,6 @@ import org.springframework.beans.factory.BeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.servlet.function.RouterFunction;
@@ -36,12 +35,6 @@ import org.springframework.web.servlet.function.ServerResponse;
 public class BatchHarborWebAutoConfiguration {
 
 	private static final Log logger = LogFactory.getLog(BatchHarborWebAutoConfiguration.class);
-
-	@Bean
-	@ConditionalOnMissingBean
-	SecretMasker batchHarborSecretMasker(BatchHarborProperties properties) {
-		return new SecretMasker(properties.masking().additionalKeys());
-	}
 
 	@Bean
 	LiveFeed batchHarborLiveFeed(ExecutionQueryRepository queries) {

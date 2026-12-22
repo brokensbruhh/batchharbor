@@ -11,6 +11,7 @@ import java.util.Optional;
 
 import javax.sql.DataSource;
 
+import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.query.Page;
 import org.jspecify.annotations.Nullable;
@@ -38,10 +39,17 @@ public class AuditRepository {
 
 	private final String utcNow;
 
+	private final SecretMasker masker;
+
 	public AuditRepository(DataSource dataSource, DatabaseDialect dialect) {
+		this(dataSource, dialect, new SecretMasker(List.of()));
+	}
+
+	public AuditRepository(DataSource dataSource, DatabaseDialect dialect, SecretMasker masker) {
 		this.jdbc = JdbcClient.create(dataSource);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.utcNow = dialect.utcNow();
+		this.masker = masker;
 	}
 
 	/**
@@ -50,12 +58,13 @@ public class AuditRepository {
 	 * execution is locked by another action
 	 */
 	void begin(ActionRequest request, String nodeId, @Nullable String warning) {
+		String reason = this.masker.maskText(request.reason(), List.of());
 		this.transaction.executeWithoutResult((status) -> this.jdbc
 			.sql("INSERT INTO BATCHHARBOR_AUDIT (ACTION_KEY, JOB_EXECUTION_ID, ACTIVE_EXECUTION_ID, ACTION_TYPE, STATUS, "
 					+ "USER_NAME, NODE_ID, REASON, WARNING, REQUESTED_AT) VALUES (?, ?, ?, ?, 'IN_PROGRESS', ?, ?, ?, ?, "
 					+ this.utcNow + ")")
 			.params(Arrays.asList(request.key(), request.executionId(), request.executionId(), request.type().name(),
-					cut(request.user(), 255), nodeId, cut(request.reason(), MAX_TEXT_LENGTH),
+					cut(request.user(), 255), nodeId, cut(reason, MAX_TEXT_LENGTH),
 					cut(warning, MAX_TEXT_LENGTH)))
 			.update());
 	}
