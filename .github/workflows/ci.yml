@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Also builds the user interface and runs its unit tests. PostgreSQL is embedded, MySQL runs in Docker.
+  test:
+    name: Java ${{ matrix.java }}, ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { java: 17, part: main, tests: '!*TwoJvmTests,!QueryBenchmark' }
+          - { java: 21, part: main, tests: '!*TwoJvmTests,!QueryBenchmark' }
+          - { java: 21, part: two JVMs, tests: '*TwoJvmTests' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      # Through sh, because Windows does not keep the executable bit.
+      - run: sh ./mvnw -B -ntp verify -Dsurefire.failIfNoSpecifiedTests=false "-Dtest=$TESTS"
+        env:
+          TESTS: ${{ matrix.tests }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-reports-${{ matrix.java }}-${{ strategy.job-index }}
+          path: |
+            **/target/surefire-reports
+            **/target/worker-logs
+
+  # The whole incident in a real browser, against the demo from compose.yaml.
+  browser:
+    name: Browser, ${{ matrix.database }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { database: PostgreSQL, files: compose.yaml }
+          - { database: MySQL, files: 'compose.yaml:compose.mysql.yaml' }
+    env:
+      COMPOSE_FILE: ${{ matrix.files }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: batchharbor-ui/package-lock.json
+      - run: docker compose up --build -d
+      - run: npm ci
+        working-directory: batchharbor-ui
+      - run: curl -fsS -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8080/login
+      # Google Chrome is a part of the runner image.
+      - run: npm run e2e
+        working-directory: batchharbor-ui
+      - run: docker compose logs
+        if: failure()
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-report-${{ matrix.database }}
+          path: |
+            batchharbor-ui/target/e2e
+            batchharbor-ui/target/e2e-report

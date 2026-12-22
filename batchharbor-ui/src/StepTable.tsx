@@ -1,0 +1,161 @@
+import { useState } from 'react'
+import type { Details, Execution } from './api'
+import { StateLabel } from './ExecutionTable'
+import { formatDuration, formatNumber, isActive } from './format'
+import { runHash } from './route'
+import { toRows, type StepRow } from './steps'
+
+interface Window {
+  start: number
+  end: number
+  /** Last heartbeat timestamp for stuck executions; hatch the bar after this point. */
+  silentSince: number | null
+}
+
+function windowOf(execution: Execution, rows: StepRow[], now: number): Window {
+  const starts = rows.flatMap((it) => it.startedAt ?? [])
+  const start = Math.min(...(execution.startedAt ? [Date.parse(execution.startedAt)] : []), ...starts)
+  const ends = rows.flatMap((it) => it.endedAt ?? [])
+  const end = execution.endedAt ? Date.parse(execution.endedAt) : now
+  const silentSince = execution.state === 'STUCK' && execution.node ? Date.parse(execution.node.lastHeartbeatAt) : null
+  return { start, end: Math.max(end, start + 1, ...ends), silentSince }
+}
+
+export function StepTable({ details, now }: { details: Details; now: number }) {
+  const [open, setOpen] = useState<string[]>([])
+  const rows = toRows(details)
+  if (rows.length === 0) {
+    return (
+      <section>
+        <h3>Steps</h3>
+        <p className="muted">No step has started.</p>
+      </section>
+    )
+  }
+  const time = windowOf(details.execution, rows, now)
+  const toggle = (name: string) => setOpen(open.includes(name) ? open.filter((it) => it !== name) : [...open, name])
+  return (
+    <table className="steps">
+      <caption>Steps</caption>
+      <thead>
+        <tr>
+          <th scope="col">State</th>
+          <th scope="col">Step</th>
+          <th scope="col" className="when">
+            When
+          </th>
+          <th scope="col">Took</th>
+          <th scope="col" className="number">
+            Read
+          </th>
+          <th scope="col" className="number">
+            Written
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.flatMap((row) => [
+          <Row key={row.name} row={row} time={time} isLive={isActive(details.execution.state)}>
+            {row.parts.length > 0 ? (
+              <button className="partitions" aria-expanded={open.includes(row.name)} onClick={() => toggle(row.name)}>
+                {row.name} <span className="muted">{countParts(row.parts)}</span>
+              </button>
+            ) : (
+              row.name
+            )}
+          </Row>,
+          ...(open.includes(row.name)
+            ? row.parts.map((part) => (
+                <Row key={`${row.name}:${part.name}`} row={part} time={time} isLive={isActive(details.execution.state)} isPart>
+                  {part.name}
+                </Row>
+              ))
+            : []),
+        ])}
+      </tbody>
+    </table>
+  )
+}
+
+function countParts(parts: StepRow[]): string {
+  const done = parts.filter((it) => it.state === 'COMPLETED').length
+  return `${done} of ${parts.length} partitions done`
+}
+
+interface RowProps {
+  row: StepRow
+  time: Window
+  isLive: boolean
+  isPart?: boolean
+  children: React.ReactNode
+}
+
+function Row({ row, time, isLive, isPart, children }: RowProps) {
+  const name = (
+    <>
+      <td>
+        <StateLabel state={row.state} />
+      </td>
+      <th scope="row" className={isPart ? 'is-part' : undefined}>
+        {children}
+      </th>
+    </>
+  )
+  if (row.doneIn !== null) {
+    return (
+      <tr className="is-done-earlier">
+        {name}
+        <td colSpan={4}>
+          Not repeated, done in run <a href={runHash(row.doneIn)}>{row.doneIn}</a>
+        </td>
+      </tr>
+    )
+  }
+  const end = row.endedAt ?? time.end
+  const isKnown = row.endedAt !== null || isLive
+  const notes = [
+    [row.filtered, 'filtered'],
+    [row.skipped, 'skipped'],
+    [row.rollbacks, row.rollbacks === 1 ? 'rollback' : 'rollbacks'],
+  ] as const
+  const length = time.end - time.start
+  const silence =
+    row.state === 'STUCK' && row.startedAt !== null && time.silentSince !== null
+      ? (end - Math.max(time.silentSince, row.startedAt)) / Math.max(end - row.startedAt, 1)
+      : 0
+  return (
+    <tr>
+      {name}
+      <td className="when">
+        {row.startedAt !== null && (
+          <span className="step-track">
+            <span
+              className={`tape-bar state-${row.state}`}
+              style={{
+                left: `min(${((row.startedAt - time.start) / length) * 100}%, 100% - 4px)`,
+                width: `${(Math.max(end - row.startedAt, 0) / length) * 100}%`,
+              }}
+            >
+              {silence > 0 && <span className="tape-silence" style={{ width: `${silence * 100}%` }} />}
+            </span>
+          </span>
+        )}
+      </td>
+      <td data-label="Took">{row.startedAt !== null && isKnown && end > row.startedAt && formatDuration(end - row.startedAt)}</td>
+      <td className="number" data-label="Read">
+        {formatNumber(row.read)}
+      </td>
+      <td className="number" data-label="Written">
+        {formatNumber(row.written)}
+        {notes.map(
+          ([count, label]) =>
+            count > 0 && (
+              <small key={label}>
+                {formatNumber(count)} {label}
+              </small>
+            ),
+        )}
+      </td>
+    </tr>
+  )
+}

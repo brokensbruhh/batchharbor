@@ -1,0 +1,427 @@
+package io.github.brokensbruhh.batchharbor.query;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.sql.DataSource;
+
+import io.github.brokensbruhh.batchharbor.cleanup.NodeCleanup;
+import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.within;
+
+/**
+ * Uses a table prefix and a time zone that differ from the defaults on purpose.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+abstract class AbstractExecutionQueryRepositoryTests {
+
+	private static final String PREFIX = "ACME_BATCH_";
+
+	/** UTC-9 or UTC-10, unlikely to be the zone of the machine that runs the tests. */
+	private static final ZoneId ZONE = ZoneId.of("America/Adak");
+
+	private static final LocalDateTime START = LocalDateTime.of(2026, 12, 21, 2, 0);
+
+	private static final Instant NOW = Instant.parse("2026-12-21T12:10:00Z");
+
+	private BatchFixture batch;
+
+	private ExecutionQueryRepository queries;
+
+	abstract DataSource dataSource();
+
+	@BeforeAll
+	void createSchema() {
+		this.batch = new BatchFixture(dataSource(), PREFIX);
+		this.batch.createSchema();
+		this.queries = new ExecutionQueryRepository(dataSource(), DatabaseDialect.detect(dataSource()),
+				new BatchTables(PREFIX), ZONE, Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
+	}
+
+	@BeforeEach
+	void clear() {
+		this.batch.clear();
+	}
+
+	@Test
+	void stateTakesTheNodeIntoAccount() {
+		Map<Long, ExecutionState> expected = Map.ofEntries(
+				Map.entry(withNode("STARTED", 5, false), ExecutionState.RUNNING),
+				Map.entry(withNode("STARTING", 5, false), ExecutionState.RUNNING),
+				Map.entry(this.batch.execution("job", "STARTED"), ExecutionState.RUNNING),
+				Map.entry(withNode("STARTED", 120, false), ExecutionState.STUCK),
+				Map.entry(withNode("STOPPING", 120, false), ExecutionState.STUCK),
+				Map.entry(withNode("STOPPING", 5, false), ExecutionState.STOPPING),
+				Map.entry(withNode("STOPPED", 5, false), ExecutionState.STOPPING),
+				Map.entry(withNode("STOPPED", 5, true), ExecutionState.STOPPED),
+				Map.entry(withNode("STOPPED", 120, false), ExecutionState.STOPPED),
+				Map.entry(this.batch.execution("job", "STOPPED"), ExecutionState.STOPPED),
+				Map.entry(withNode("COMPLETED", 120, true), ExecutionState.COMPLETED),
+				Map.entry(withNode("FAILED", 5, true), ExecutionState.FAILED),
+				Map.entry(this.batch.execution("job", "ABANDONED"), ExecutionState.ABANDONED),
+				Map.entry(this.batch.execution("job", "UNKNOWN"), ExecutionState.UNKNOWN));
+
+		assertThat(list(ExecutionFilter.all())).hasSameSizeAs(expected.entrySet())
+			.allSatisfy((it) -> assertThat(it.state()).as("execution " + it.id()).isEqualTo(expected.get(it.id())));
+		for (ExecutionState state : ExecutionState.values()) {
+			assertThat(list(ExecutionFilter.ofStates(state))).as("filter " + state)
+				.extracting(ExecutionSummary::id)
+				.containsExactlyInAnyOrderElementsOf(
+						expected.keySet().stream().filter((id) -> expected.get(id) == state).toList());
+		}
+	}
+
+	private long withNode(String status, int heartbeatAgeSeconds, boolean finished) {
+		long id = this.batch.execution("job", status);
+		this.batch.node(id, heartbeatAgeSeconds, finished);
+		return id;
+	}
+
+	private List<ExecutionSummary> list(ExecutionFilter filter) {
+		return this.queries.findExecutions(filter, null, 100).items();
+	}
+
+	@Test
+	void cursorVisitsEveryExecutionOnceEvenWhenNewOnesAppear() {
+		List<Long> ids = new ArrayList<>();
+		for (int i = 0; i < 7; i++) {
+			ids.add(0, this.batch.execution("job", "COMPLETED"));
+		}
+
+		List<Long> visited = new ArrayList<>();
+		List<Integer> sizes = new ArrayList<>();
+		Long cursor = null;
+		do {
+			Page<ExecutionSummary> page = this.queries.findExecutions(ExecutionFilter.all(), cursor, 3);
+			page.items().forEach((it) -> visited.add(it.id()));
+			sizes.add(page.items().size());
+			cursor = page.nextCursor();
+			this.batch.execution("job", "COMPLETED");
+		}
+		while (cursor != null);
+
+		assertThat(visited).isEqualTo(ids);
+		assertThat(sizes).containsExactly(3, 3, 1);
+	}
+
+	@Test
+	void lastFullPageHasNoCursor() {
+		this.batch.execution("job", "COMPLETED");
+		this.batch.execution("job", "COMPLETED");
+		assertThat(this.queries.findExecutions(ExecutionFilter.all(), null, 2).nextCursor()).isNull();
+	}
+
+	@Test
+	void pageSizeIsLimited() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.queries.findExecutions(ExecutionFilter.all(), null, 201));
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.queries.findExecutions(ExecutionFilter.all(), null, 0));
+	}
+
+	@Test
+	void filtersCombineAndTreatJobNameAsData() {
+		long wanted = this.batch.execution(this.batch.instance("import"), "FAILED", START, START);
+		this.batch.execution(this.batch.instance("import"), "FAILED", START.minusSeconds(1), START);
+		this.batch.execution(this.batch.instance("import"), "FAILED", START.plusHours(1), START);
+		this.batch.execution(this.batch.instance("import"), "COMPLETED", START, START);
+		this.batch.execution(this.batch.instance("export"), "FAILED", START, START);
+		Instant from = START.atZone(ZONE).toInstant();
+
+		assertThat(list(new ExecutionFilter("import", Set.of(ExecutionState.FAILED), from,
+				from.plus(1, ChronoUnit.HOURS))))
+			.extracting(ExecutionSummary::id)
+			.containsExactly(wanted);
+		assertThat(list(new ExecutionFilter("' OR '1'='1", Set.of(), null, null))).isEmpty();
+	}
+
+	@Test
+	void localTimeIsReadInTheConfiguredZone() {
+		long finished = this.batch.execution(this.batch.instance("job"), "COMPLETED", START, START.plusMinutes(3));
+		long running = this.batch.execution(this.batch.instance("job"), "STARTED", START, null);
+		this.batch.node(running, 5, false);
+
+		ExecutionSummary finishedRow = this.queries.findExecution(finished).orElseThrow().summary();
+		assertThat(finishedRow.startedAt()).isEqualTo("2026-12-21T12:00:00Z");
+		assertThat(finishedRow.endedAt()).isEqualTo("2026-12-21T12:03:00Z");
+		assertThat(finishedRow.duration()).isEqualTo(Duration.ofMinutes(3));
+		assertThat(finishedRow.node()).isNull();
+		ExecutionSummary runningRow = this.queries.findExecution(running).orElseThrow().summary();
+		assertThat(runningRow.duration()).isEqualTo(Duration.ofMinutes(10));
+		assertThat(runningRow.node().hostName()).isEqualTo("app-2");
+		assertThat(runningRow.node().lastHeartbeatAt()).isCloseTo(Instant.now(), within(30, ChronoUnit.SECONDS));
+	}
+
+	@Test
+	void executionThatIsStillStoppingHasNoEndYet() {
+		long id = withNode("STOPPED", 5, false);
+		ExecutionSummary row = this.queries.findExecution(id).orElseThrow().summary();
+		assertThat(row.endedAt()).isNull();
+		assertThat(row.duration()).isEqualTo(Duration.ofMinutes(10));
+	}
+
+	/** Spring Batch writes the time of recover and abandon over the end of the execution. */
+	@Test
+	void actionDoesNotMakeTheExecutionLonger() {
+		LocalDateTime now = LocalDateTime.now(ZONE);
+		long recovered = this.batch.execution(this.batch.instance("job"), "FAILED", now.minusHours(2), now);
+		this.batch.step(recovered, "settle", "FAILED", now.minusHours(2), now);
+		this.batch.node(recovered, 3600, false);
+		long abandoned = this.batch.execution(this.batch.instance("job"), "ABANDONED", now.minusHours(1), now.plusHours(1));
+		this.batch.node(abandoned, 0, true);
+		long failed = this.batch.execution(this.batch.instance("job"), "FAILED", now.minusHours(1), now);
+		this.batch.node(failed, 5, false);
+
+		ExecutionDetails details = this.queries.findExecution(recovered).orElseThrow();
+		assertThat(details.summary().duration()).isCloseTo(Duration.ofHours(1), Duration.ofMinutes(1));
+		assertThat(details.steps().get(0).duration()).isEqualTo(details.summary().duration());
+		assertThat(this.queries.findExecution(abandoned).orElseThrow().summary().duration())
+			.isCloseTo(Duration.ofHours(1), Duration.ofMinutes(1));
+		assertThat(this.queries.findExecution(failed).orElseThrow().summary().duration())
+			.as("the node was seen a moment ago, END_TIME is right")
+			.isEqualTo(Duration.ofHours(1));
+	}
+
+	@Test
+	void doesNotInventADurationIfTheNodeDiedAtOnce() {
+		LocalDateTime now = LocalDateTime.now(ZONE);
+		long recovered = this.batch.execution(this.batch.instance("job"), "FAILED", now.minusHours(2), now);
+		this.batch.step(recovered, "settle", "FAILED", now.minusHours(2), now);
+		this.batch.node(recovered, 2 * 3600 + 5, false);
+
+		ExecutionDetails details = this.queries.findExecution(recovered).orElseThrow();
+		assertThat(details.summary().duration()).isNull();
+		assertThat(details.steps().get(0).duration()).isNull();
+	}
+
+	@Test
+	void detailsContainParametersStepsAndAttempts() {
+		long instance = this.batch.instance("import");
+		long first = this.batch.execution(instance, "FAILED", START, START.plusMinutes(1));
+		long second = this.batch.execution(instance, "FAILED", START, START.plusMinutes(1));
+		this.batch.parameter(second, "date", "java.time.LocalDate", "2026-12-21", true);
+		this.batch.parameter(second, "attemptNote", "java.lang.String", "x", false);
+		this.batch.step(second, "load", "COMPLETED", START, START.plusSeconds(41));
+		this.batch.step(second, "save", "FAILED", START, null);
+		this.batch.node(second, 5, true);
+
+		ExecutionDetails details = this.queries.findExecution(second).orElseThrow();
+
+		assertThat(details.attempts()).extracting(ExecutionSummary::id).containsExactly(second, first);
+		assertThat(details.attempts()).extracting(ExecutionSummary::state).containsOnly(ExecutionState.FAILED);
+		assertThat(details.failureCause()).isEqualTo("root cause");
+		assertThat(details.exitMessage()).isNull();
+		assertThat(details.parameters()).containsExactly(
+				new ExecutionDetails.Parameter("attemptNote", "java.lang.String", "x", false),
+				new ExecutionDetails.Parameter("date", "java.time.LocalDate", "2026-12-21", true));
+		assertThat(details.steps()).extracting(ExecutionDetails.Step::name).containsExactly("load", "save");
+		ExecutionDetails.Step load = details.steps().get(0);
+		assertThat(load.duration()).isEqualTo(Duration.ofSeconds(41));
+		assertThat(load.readCount()).isEqualTo(100);
+		assertThat(load.writeCount()).isEqualTo(90);
+		assertThat(load.filterCount()).isEqualTo(5);
+		assertThat(load.skipCount()).isEqualTo(1 + 2 + 3);
+		assertThat(load.commitCount()).isEqualTo(7);
+		assertThat(load.rollbackCount()).isEqualTo(4);
+		assertThat(details.steps().get(1).duration()).isNull();
+		assertThat(this.queries.findExecution(-1)).isEmpty();
+	}
+
+	@Test
+	void restartedExecutionTellsWhichStepsAreDone() {
+		long instance = this.batch.instance("import");
+		long first = this.batch.execution(instance, "FAILED", START, START.plusMinutes(1));
+		this.batch.step(first, "check", "COMPLETED", START, START);
+		this.batch.step(first, "report", "COMPLETED", START, START);
+		this.batch.step(first, "save", "FAILED", START, START);
+		long second = this.batch.execution(instance, "FAILED", START, START.plusMinutes(1));
+		this.batch.step(second, "report", "FAILED", START, START);
+		long third = this.batch.execution(instance, "STARTED", START, null);
+		this.batch.step(third, "save", "STARTED", START, null);
+
+		assertThat(this.queries.findExecution(first).orElseThrow().doneEarlier()).isEmpty();
+		assertThat(this.queries.findExecution(third).orElseThrow().doneEarlier())
+			.as("report was repeated later and failed")
+			.containsExactly(new ExecutionDetails.DoneStep("check", first));
+	}
+
+	@Test
+	void jobNamesOfDeletedExecutionsAreMissing() {
+		long id = this.batch.execution("import", "FAILED");
+		assertThat(this.queries.findJobNames(List.of(id, 999_999L))).containsExactly(Map.entry(id, "import"));
+		assertThat(this.queries.findJobNames(List.of())).isEmpty();
+	}
+
+	@Test
+	void instanceWithoutHistoryHasNoAttempts() {
+		assertThat(this.queries.findLatestAttempt(999_999)).isEmpty();
+	}
+
+	@Test
+	void latestExecutionOfEachJob() {
+		this.batch.execution("import", "FAILED");
+		long latestImport = this.batch.execution("import", "COMPLETED");
+		long latestCleanup = this.batch.execution("cleanup", "FAILED");
+		assertThat(this.queries.findLatestExecutionOfEachJob()).extracting(ExecutionSummary::id)
+			.containsExactly(latestCleanup, latestImport);
+	}
+
+	@Test
+	void dashboardKeepsOldStuckExecutionsApartFromRecentOnes() {
+		LocalDateTime longAgo = START.minusDays(30);
+		long oldStuck = this.batch.execution(this.batch.instance("settle"), "STARTED", longAgo, null);
+		this.batch.node(oldStuck, 9999, false);
+		long failed = this.batch.execution("import", "FAILED");
+
+		Dashboard dashboard = this.queries.findDashboard(START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS));
+
+		assertThat(dashboard.stuck()).extracting(ExecutionSummary::id).containsExactly(oldStuck);
+		assertThat(dashboard.recent().items()).extracting(ExecutionSummary::id).containsExactly(failed);
+		assertThat(dashboard.jobs()).extracting(ExecutionSummary::jobName).containsExactly("import", "settle");
+		assertThat(dashboard.counts()).containsEntry(ExecutionState.STUCK, 1L).containsEntry(ExecutionState.FAILED, 1L);
+	}
+
+	/** Otherwise the counts would contradict the list below them. */
+	@Test
+	void dashboardShowsOneMoment() throws Exception {
+		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
+		Thread writer = new Thread(() -> {
+			for (int i = 0; i < 150; i++) {
+				this.batch.execution("cleanup", "COMPLETED");
+			}
+		});
+		writer.start();
+		try {
+			do {
+				Dashboard dashboard = this.queries.findDashboard(since);
+				assertThat(dashboard.counts().get(ExecutionState.COMPLETED)).isEqualTo(dashboard.recent().items().size());
+			}
+			while (writer.isAlive());
+		}
+		finally {
+			writer.join();
+		}
+	}
+
+	@Test
+	void countsKeepOldUnfinishedExecutions() {
+		LocalDateTime longAgo = START.minusDays(30);
+		this.batch.execution(this.batch.instance("job"), "FAILED", longAgo, longAgo);
+		long oldStuck = this.batch.execution(this.batch.instance("job"), "STARTED", longAgo, null);
+		this.batch.node(oldStuck, 9999, false);
+		this.batch.execution("job", "FAILED");
+		this.batch.execution("job", "COMPLETED");
+		this.batch.execution("job", "COMPLETED");
+
+		Map<ExecutionState, Long> counts = this.queries
+			.countByState(START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS));
+
+		assertThat(counts).containsOnlyKeys(ExecutionState.values())
+			.containsEntry(ExecutionState.STUCK, 1L)
+			.containsEntry(ExecutionState.FAILED, 1L)
+			.containsEntry(ExecutionState.COMPLETED, 2L)
+			.containsEntry(ExecutionState.RUNNING, 0L);
+	}
+
+	/** Here because it needs the same tables with a prefix on both databases. */
+	@Test
+	void cleanupDeletesOnlyWhatNobodyCanSee() {
+		int old = 31 * 24 * 3600;
+		long kept = this.batch.execution("job", "COMPLETED");
+		this.batch.node(kept, old, true);
+		long stuck = this.batch.execution("job", "STARTED");
+		this.batch.node(stuck, old, false);
+		long deletedLongAgo = 1_000_001;
+		this.batch.node(deletedLongAgo, old, false);
+		long deletedRecently = 1_000_002;
+		this.batch.node(deletedRecently, 3600, true);
+		long locked = 1_000_003;
+		this.batch.node(locked, old, true);
+		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
+		jdbc.update("INSERT INTO BATCHHARBOR_AUDIT (ACTION_KEY, JOB_EXECUTION_ID, ACTIVE_EXECUTION_ID, ACTION_TYPE, STATUS, "
+				+ "USER_NAME, NODE_ID, REQUESTED_AT) VALUES ('k', 1, 1, 'STOP', 'IN_PROGRESS', 'u', ?, CURRENT_TIMESTAMP)",
+				"node-" + locked);
+
+		try {
+			new NodeCleanup(dataSource(), DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX),
+					Duration.ofDays(30))
+				.clean();
+		}
+		finally {
+			jdbc.update("DELETE FROM BATCHHARBOR_AUDIT");
+		}
+
+		assertThat(jdbc.queryForList("SELECT JOB_EXECUTION_ID FROM BATCHHARBOR_EXECUTION_NODE", Long.class))
+			.containsExactlyInAnyOrder(kept, stuck, deletedRecently);
+		assertThat(jdbc.queryForList("SELECT NODE_ID FROM BATCHHARBOR_NODE", String.class))
+			.containsExactlyInAnyOrder("node-" + kept, "node-" + stuck, "node-" + deletedRecently, "node-" + locked);
+		assertThat(this.queries.findExecution(stuck).orElseThrow().summary().state()).isEqualTo(ExecutionState.STUCK);
+	}
+
+	@Test
+	void cleanupHandlesMoreRowsThanOneStatement() {
+		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
+		List<Object[]> rows = new ArrayList<>();
+		for (long id = 1; id <= 2500; id++) {
+			rows.add(new Object[] { 2_000_000 + id, "gone" });
+		}
+		jdbc.batchUpdate("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID, FINISHED_AT) "
+				+ "VALUES (?, ?, TIMESTAMP '2020-01-01 00:00:00')", rows);
+
+		new NodeCleanup(dataSource(), DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX),
+				Duration.ofDays(30))
+			.clean();
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM BATCHHARBOR_EXECUTION_NODE", Integer.class)).isZero();
+	}
+
+	/** The search and the deletion are two transactions, and a sleeping laptop may wake up between them. */
+	@Test
+	void cleanupKeepsANodeThatGetsAJobAtTheLastMoment() {
+		this.batch.node(1_000_001, 31 * 24 * 3600, true);
+		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
+		jdbc.update("DELETE FROM BATCHHARBOR_EXECUTION_NODE");
+		AtomicInteger connections = new AtomicInteger();
+		DataSource late = new DelegatingDataSource(dataSource()) {
+			@Override
+			public Connection getConnection() throws SQLException {
+				// Two searches come before the first deletion.
+				if (connections.incrementAndGet() == 3) {
+					jdbc.update("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID) "
+							+ "VALUES (1, 'node-1000001')");
+				}
+				return super.getConnection();
+			}
+		};
+
+		new NodeCleanup(late, DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), Duration.ofDays(30))
+			.clean();
+
+		assertThat(connections).as("the node was found and a deletion was tried").hasValue(3);
+		assertThat(jdbc.queryForList("SELECT NODE_ID FROM BATCHHARBOR_NODE", String.class))
+			.containsExactly("node-1000001");
+	}
+
+}

@@ -1,0 +1,430 @@
+package io.github.brokensbruhh.batchharbor.action;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
+
+import io.github.brokensbruhh.batchharbor.node.JobStarts;
+import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
+import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
+import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.jspecify.annotations.Nullable;
+
+import org.springframework.batch.core.BatchConstants;
+import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.batch.core.step.StepExecution;
+import org.springframework.batch.core.step.tasklet.TaskletStep;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.dao.DuplicateKeyException;
+
+/**
+ * Executes operator actions validated by {@link ActionPolicy} and records them in the audit log.
+ * {@link JobOperator} does not verify node liveness or guard against concurrent restarts.
+ */
+public class ActionService implements DisposableBean {
+
+	private static final Log logger = LogFactory.getLog(ActionService.class);
+
+	private static final int MAX_ATTEMPTS = 10;
+
+	/** Chunk steps built with the old API are tasklets too, but they do save their position. */
+	private static final String CHUNK_TASKLET = "org.springframework.batch.core.step.item.ChunkOrientedTasklet";
+
+	private static final Duration START_TIMEOUT = Duration.ofSeconds(10);
+
+	private final JobRepository jobRepository;
+
+	private final JobOperator jobOperator;
+
+	private final JobLookup jobs;
+
+	private final ExecutionQueryRepository queries;
+
+	private final NodeRepository nodes;
+
+	private final AuditRepository audit;
+
+	private final JobStarts jobStarts;
+
+	private final String nodeId;
+
+	private final Duration staleAfter;
+
+	private final int poolSize;
+
+	private final ExecutorService executor;
+
+	private volatile boolean shuttingDown;
+
+	/**
+	 * @param nodeId id of this node
+	 * @param poolSize how many restarted jobs may run here at the same time
+	 */
+	public ActionService(JobRepository jobRepository, JobOperator jobOperator, JobLookup jobs,
+			ExecutionQueryRepository queries, NodeRepository nodes, AuditRepository audit, JobStarts jobStarts,
+			String nodeId, Duration staleAfter, int poolSize) {
+		this.jobRepository = jobRepository;
+		this.jobOperator = jobOperator;
+		this.jobs = jobs;
+		this.queries = queries;
+		this.nodes = nodes;
+		this.audit = audit;
+		this.jobStarts = jobStarts;
+		this.nodeId = nodeId;
+		this.staleAfter = staleAfter;
+		this.poolSize = poolSize;
+		// Without a queue: a restart that waits for hours would surprise the operator.
+		this.executor = new ThreadPoolExecutor(0, poolSize, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
+				(task) -> new Thread(task, "batchharbor-restart"));
+	}
+
+	/**
+	 * What can be done with the execution now.
+	 */
+	public List<ActionDecision> decisions(ExecutionDetails execution) {
+		ActionPolicy.Facts facts = facts(execution);
+		return Stream.of(ActionType.values()).map((type) -> ActionPolicy.decide(type, facts)).toList();
+	}
+
+	/**
+	 * Does the action. A restart returns as soon as the new execution has started.
+	 * @return the record of the action. It may be rejected, if this has been found out in the pool
+	 * or by an earlier request with the same key
+	 * @throws ActionRejectedException if the action is not possible now
+	 */
+	public ActionRecord execute(ActionRequest request) {
+		Optional<ActionRecord> previous = findPrevious(request);
+		if (previous.isPresent()) {
+			return previous.get();
+		}
+		ActionDecision decision = check(request, load(request.executionId()));
+		previous = lock(request, decision.warning());
+		if (previous.isPresent()) {
+			return previous.get();
+		}
+		try {
+			perform(request);
+		}
+		catch (ConfirmationRequiredException ex) {
+			// The risk appeared after the first check. Nothing is done yet, the user may still agree.
+			persist(() -> this.audit.cancel(request.key()));
+			throw ex;
+		}
+		catch (ActionRejectedException ex) {
+			finish(request.key(), ActionStatus.REJECTED, ex.getMessage(), null);
+			throw ex;
+		}
+		catch (Exception ex) {
+			fail(request, ex);
+		}
+		catch (Error ex) {
+			fail(request, ex);
+			throw ex;
+		}
+		return this.audit.find(request.key()).orElseThrow();
+	}
+
+	private Optional<ActionRecord> findPrevious(ActionRequest request) {
+		Optional<ActionRecord> previous = this.audit.find(request.key());
+		previous.ifPresent((it) -> {
+			if (it.executionId() != request.executionId() || it.type() != request.type()) {
+				throw new ActionRejectedException("The idempotency key is already used for another action");
+			}
+		});
+		return previous;
+	}
+
+	/**
+	 * Locks the execution for this action.
+	 * @return the record of the same request if it has been handled in the meantime
+	 */
+	private Optional<ActionRecord> lock(ActionRequest request, @Nullable String warning) {
+		for (int attempt = 1;; attempt++) {
+			try {
+				this.audit.begin(request, this.nodeId, warning);
+				return Optional.empty();
+			}
+			catch (DuplicateKeyException ex) {
+				Optional<ActionRecord> previous = findPrevious(request);
+				if (previous.isPresent()) {
+					return previous;
+				}
+				this.audit.findActive(request.executionId()).ifPresent(this::releaseIfItsNodeIsDead);
+			}
+			catch (ConcurrencyFailureException ex) {
+				logger.debug("Concurrent action lock conflict, retrying", ex);
+			}
+			if (attempt == MAX_ATTEMPTS) {
+				throw tooManyConflicts();
+			}
+			pause(attempt);
+		}
+	}
+
+	private void releaseIfItsNodeIsDead(ActionRecord active) {
+		if (this.nodes.nodeLiveness(active.nodeId(), this.staleAfter) != NodeLiveness.DEAD) {
+			throw new ActionRejectedException(
+					"Another action is in progress: " + active.type() + " by " + active.user());
+		}
+		finish(active.key(), ActionStatus.FAILED, "The node died during the action", null);
+	}
+
+	private void perform(ActionRequest request) throws Exception {
+		for (int attempt = 1;; attempt++) {
+			// Check again, now under the lock: the execution may have changed since the first check.
+			ExecutionDetails execution = load(request.executionId());
+			check(request, execution);
+			try {
+				switch (request.type()) {
+					case STOP -> this.jobOperator.stop(StopRequest.of(jobExecution(request), this.jobs));
+					case ABANDON -> this.jobOperator.abandon(jobExecution(request));
+					case RECOVER -> this.jobOperator.recover(jobExecution(request));
+					case RESTART -> {
+						restart(request, execution.summary().instanceId());
+						return;
+					}
+				}
+				finish(request.key(), ActionStatus.SUCCEEDED, null, null);
+				return;
+			}
+			catch (ConcurrencyFailureException ex) {
+				// The job saved its progress at the same moment. Spring Batch 6.1.1 does not do an action
+				// in one transaction, so a part of it may be done, and the next attempt does the rest.
+				if (request.type() == ActionType.STOP
+						&& load(request.executionId()).status() == BatchStatus.STOPPED) {
+					finish(request.key(), ActionStatus.SUCCEEDED, null, null);
+					return;
+				}
+				if (attempt == MAX_ATTEMPTS) {
+					throw tooManyConflicts();
+				}
+				pause(attempt);
+			}
+		}
+	}
+
+	/**
+	 * The job runs in the pool, because {@link JobOperator#restart} usually returns only when
+	 * the job ends. The result is recorded as soon as the job starts.
+	 */
+	private void restart(ActionRequest request, long instanceId) {
+		if (this.shuttingDown) {
+			throw new ActionRejectedException("This node is shutting down. Try again in a moment");
+		}
+		CompletableFuture<Long> started = this.jobStarts.expect(instanceId);
+		CompletableFuture<Void> recorded = started.handle((newExecutionId, ex) -> {
+			this.jobStarts.forget(instanceId, started);
+			if (ex instanceof ActionRejectedException) {
+				finish(request.key(), ActionStatus.REJECTED, ex.getMessage(), null);
+			}
+			else if (ex != null) {
+				fail(request, ex);
+			}
+			else {
+				finish(request.key(), ActionStatus.SUCCEEDED, null, newExecutionId);
+			}
+			return null;
+		});
+		try {
+			this.executor.execute(() -> runRestartedJob(request, instanceId, started));
+		}
+		catch (RejectedExecutionException ex) {
+			this.jobStarts.forget(instanceId, started);
+			throw new ActionRejectedException("This node already runs " + this.poolSize
+					+ " restarted jobs, the limit is batchharbor.actions.pool-size");
+		}
+		try {
+			recorded.get(START_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+		}
+		catch (TimeoutException ex) {
+			logger.warn("Job execution " + request.executionId() + " is still being restarted");
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+		catch (ExecutionException ex) {
+			logger.error("BatchHarbor could not record the restart of " + request.executionId(), ex);
+		}
+	}
+
+	private void runRestartedJob(ActionRequest request, long instanceId, CompletableFuture<Long> started) {
+		try {
+			// Has no effect if the job listener has already reported the start.
+			started.complete(launch(request, instanceId, started).getId());
+		}
+		catch (Exception | Error ex) {
+			if (!started.completeExceptionally(ex)) {
+				logger.error("The restarted job execution " + request.executionId() + " ended with an error", ex);
+			}
+			if (ex instanceof Error error) {
+				throw error;
+			}
+		}
+	}
+
+	private JobExecution launch(ActionRequest request, long instanceId, CompletableFuture<Long> started)
+			throws Exception {
+		for (int attempt = 1;; attempt++) {
+			boolean locked = this.audit.find(request.key())
+				.filter((it) -> it.status() == ActionStatus.IN_PROGRESS)
+				.isPresent();
+			if (!locked) {
+				throw new IllegalStateException("Another node considered this one dead and took over the execution");
+			}
+			try {
+				return this.jobOperator.restart(jobExecution(request));
+			}
+			catch (ConcurrencyFailureException ex) {
+				// PostgreSQL rejects one of two jobs that start at the same moment. It is safe to try
+				// again only if nothing has started.
+				if (started.isDone()
+						|| !this.queries.findLatestAttempt(instanceId).equals(Optional.of(request.executionId()))) {
+					throw ex;
+				}
+				if (attempt == MAX_ATTEMPTS) {
+					throw tooManyConflicts();
+				}
+				pause(attempt);
+			}
+		}
+	}
+
+	/** Nothing has been done, so the user may safely try again. */
+	private static ActionRejectedException tooManyConflicts() {
+		return new ActionRejectedException("The execution keeps changing at the same moment. Try again");
+	}
+
+	private ActionDecision check(ActionRequest request, ExecutionDetails execution) {
+		ActionDecision decision = ActionPolicy.decide(request.type(), facts(execution));
+		if (!decision.allowed()) {
+			throw new ActionRejectedException(String.valueOf(decision.reason()));
+		}
+		if (decision.warning() != null && !execution.summary().jobName().equals(request.confirmation())) {
+			throw new ConfirmationRequiredException(decision.warning());
+		}
+		return decision;
+	}
+
+	private ExecutionDetails load(long executionId) {
+		return this.queries.findExecution(executionId).orElseThrow(() -> new ExecutionNotFoundException(executionId));
+	}
+
+	private JobExecution jobExecution(ActionRequest request) {
+		JobExecution execution = this.jobRepository.getJobExecution(request.executionId());
+		if (execution == null) {
+			throw new ExecutionNotFoundException(request.executionId());
+		}
+		return execution;
+	}
+
+	private ActionPolicy.Facts facts(ExecutionDetails execution) {
+		long id = execution.summary().id();
+		Job job = this.jobs.find(execution.summary().jobName());
+		ActionPolicy.JobPresence presence = (job == null) ? ActionPolicy.JobPresence.UNKNOWN_JOB
+				: job.isRestartable() ? ActionPolicy.JobPresence.RESTARTABLE : ActionPolicy.JobPresence.NOT_RESTARTABLE;
+		@Nullable List<String> tasklets = (execution.status() == BatchStatus.STOPPED) ? interruptedTasklets(id) : List.of();
+		boolean stepRunning = execution.steps()
+			.stream()
+			.anyMatch((step) -> BatchStatus.valueOf(step.status()).isRunning());
+		return new ActionPolicy.Facts(execution.status(), this.nodes.liveness(id, this.staleAfter),
+				this.nodes.isFinished(id), stepRunning, execution.attempts().get(0).id() == id, presence, tasklets);
+	}
+
+	/**
+	 * Steps that did not complete and have no saved position. The type comes from what Spring
+	 * Batch wrote down about the step, because a partition cannot be found in the job.
+	 * @return null if the steps cannot be read
+	 */
+	private @Nullable List<String> interruptedTasklets(long executionId) {
+		try {
+			JobExecution execution = this.jobRepository.getJobExecution(executionId);
+			return (execution == null) ? List.of()
+					: execution.getStepExecutions()
+						.stream()
+						.filter((step) -> step.getStatus() != BatchStatus.COMPLETED && isTasklet(step))
+						.map((step) -> step.getStepName().split(":", 2)[0])
+						.distinct()
+						.toList();
+		}
+		catch (RuntimeException ex) {
+			// For example, a class from the saved context is not on this node. The execution must
+			// still be visible, and the policy asks for confirmation.
+			logger.warn("BatchHarbor could not read the steps of job execution " + executionId, ex);
+			return null;
+		}
+	}
+
+	private static boolean isTasklet(StepExecution step) {
+		return TaskletStep.class.getName().equals(step.getExecutionContext().get(BatchConstants.BATCH_STEP_TYPE))
+				&& !CHUNK_TASKLET.equals(step.getExecutionContext().get(BatchConstants.BATCH_TASKLET_TYPE));
+	}
+
+	private void fail(ActionRequest request, Throwable ex) {
+		Throwable cause = (ex instanceof CompletionException && ex.getCause() != null) ? ex.getCause() : ex;
+		logger.error(request.type() + " of job execution " + request.executionId() + " failed", cause);
+		// The message may contain job parameters and therefore secrets, so only the log has it.
+		finish(request.key(), ActionStatus.FAILED,
+				NestedExceptionUtils.getMostSpecificCause(cause).getClass().getSimpleName() + ", see the application log",
+				null);
+	}
+
+	private void finish(String key, ActionStatus status, @Nullable String message, @Nullable Long newExecutionId) {
+		persist(() -> this.audit.finish(key, status, message, newExecutionId));
+	}
+
+	/** Retries audit writes so a transient DB error does not leave the execution locked. */
+	private static void persist(Runnable update) {
+		for (int attempt = 1;; attempt++) {
+			try {
+				update.run();
+				return;
+			}
+			catch (RuntimeException ex) {
+				if (attempt == MAX_ATTEMPTS) {
+					throw ex;
+				}
+				pause(attempt);
+			}
+		}
+	}
+
+	private static void pause(int attempt) {
+		try {
+			Thread.sleep(20L * attempt);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted", ex);
+		}
+	}
+
+	/** Reject new restarts once graceful shutdown has begun. */
+	void refuseRestarts() {
+		this.shuttingDown = true;
+	}
+
+	@Override
+	public void destroy() {
+		this.executor.shutdown();
+	}
+
+}

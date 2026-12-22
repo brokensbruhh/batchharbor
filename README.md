@@ -1,0 +1,165 @@
+# BatchHarbor
+
+Web console for Spring Batch: inspect failed steps, detect stuck runs, and restart jobs safely.
+
+[![CI](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml/badge.svg)](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+[По-русски](README.ru.md)
+
+![Recovering and restarting a job after its node crashed](docs/images/incident.gif)
+
+Drop-in Spring Boot starter for debugging and recovering Spring Batch incidents without writing SQL against `BATCH_*` tables by hand.
+
+When a JVM crashes mid-job, Spring Batch leaves the execution in `STARTED` indefinitely and refuses to restart it. BatchHarbor tracks node heartbeats, flags executions whose owning JVM stopped reporting as `STUCK`, and lets an operator recover and resume the job from its last committed chunk.
+
+## Quick start (demo)
+
+Requires Docker.
+
+```shell
+git clone https://github.com/brokensbruhh/batchharbor.git
+cd batchharbor
+docker compose up --build
+```
+
+Open <http://localhost:8080> and sign in with `operator` / `operator` (or `viewer` / `viewer` for read-only access). The demo seeds completed, failed, running, stopped, and crashed-node executions. The crashed worker's job transitions to `STUCK` after 60 seconds without a heartbeat.
+
+## Installation
+
+Requires Java 17+, Spring Boot 4.2 (Spring MVC), and PostgreSQL or MySQL.
+
+Artifacts are not published to Maven Central yet. Install them locally first:
+
+```shell
+./mvnw install -DskipTests
+# Windows PowerShell:
+.\mvnw.cmd install -DskipTests
+```
+
+Add the starter:
+
+```xml
+<dependency>
+  <groupId>io.github.brokensbruhh</groupId>
+  <artifactId>batchharbor-spring-boot-starter</artifactId>
+  <version>0.1.0</version>
+</dependency>
+```
+
+Enable table creation (for dev/local setups):
+
+```yaml
+batchharbor:
+  schema:
+    initialize: true   # creates BATCHHARBOR_NODE, BATCHHARBOR_EXECUTION_NODE, BATCHHARBOR_AUDIT
+```
+
+Start the app and open `/batchharbor`. The UI is read-only by default. To enable `stop`, `restart`, `recover`, and `abandon`:
+
+```yaml
+batchharbor:
+  actions:
+    enabled: true      # requires Spring Security
+```
+
+| Role | Permissions |
+|---|---|
+| `BATCHHARBOR_VIEWER` | Read-only access when Spring Security is present |
+| `BATCHHARBOR_OPERATOR` | Read access + stop, restart, recover, abandon |
+
+For Flyway/Liquibase migrations, use the DDL scripts for [PostgreSQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-postgresql.sql) or [MySQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-mysql.sql). On large histories, apply the optional indexes in [docs/sql](docs/sql).
+
+Headless worker nodes (without Spring MVC) should also include the starter so they emit heartbeats and record node ownership.
+
+## Features
+
+- **Stuck-job detection:** each node sends a periodic heartbeat; executions owned by silent nodes surface as `STUCK` instead of `RUNNING`.
+- **Failure breakdown:** root cause, failed step (including collapsed partitions), read/write/skip counters, job parameters, and previous attempts on one view.
+- **Guarded actions:** server-side `ActionPolicy` checks eligibility, warns on non-idempotent risks (e.g. restarting an interrupted tasklet), and uses a DB unique lock + `Idempotency-Key` so concurrent clicks only start a job once.
+- **Audit log:** records every operator action with username, timestamp, optional reason, and outcome.
+- **Graceful shutdown:** optionally stops running jobs before the datasource closes (`batchharbor.shutdown.stop-jobs=true`) so deployments don't leave runs stuck in `STARTED`.
+
+With 100,000 executions and 1,000,000 steps in the database, the list and run views render in ~35–45 ms ([benchmarks](docs/adr/0003-reading-metadata.md)).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  browser[Browser] -->|REST + SSE| console
+  subgraph app[Host application]
+    console[BatchHarbor] -->|stop, restart, recover, abandon| operator[Spring Batch JobOperator]
+  end
+  worker[Worker nodes with starter] -->|heartbeat| tables
+  console -->|read-only SQL| meta[(BATCH_* tables)]
+  console -->|audit, locks, heartbeats| tables[(BATCHHARBOR_* tables)]
+  operator --> meta
+```
+
+BatchHarbor never writes to `BATCH_*` tables directly. All state transitions go through Spring Batch's `JobOperator`.
+
+Design notes and test findings are documented in [docs/adr](docs/adr) (in Russian). A few Spring Batch 6.1.1 edge cases covered by tests:
+
+- `JobOperator.recover` does not check whether the job is still running and can break an active execution.
+- Concurrent `restart` calls for the same execution can launch duplicate runs.
+- `JobOperator.stop` can cause `OptimisticLockingFailureException` against an active chunk step writing to the same row.
+
+## Comparison
+
+| | BatchHarbor | [Seldon](https://github.com/ibrahimbayramli/seldon) | [spring-batch-dashboard](https://github.com/making/spring-batch-dashboard) |
+|---|---|---|---|
+| Focus | Spring Batch incidents & recovery | Scheduling (`@Scheduled`, Quartz, Batch) | Read-only history viewer |
+| Deployment | Embedded starter | Embedded starter | Standalone app |
+| Launch job / pause schedule | No | Yes | No |
+| Restart, stop, recover | Yes | Not documented | No (read-only) |
+| Crashed-node (`STUCK`) detection | Yes | Not documented | Not documented |
+
+Based on their READMEs as of December 2026. Use Seldon if you need schedule management; use `spring-batch-dashboard` if you only need a standalone read-only viewer without touching the host app.
+
+## Security
+
+- Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.
+- Parameter values whose names match `password`, `secret`, `token`, `key`, etc. are masked in both the parameter list and error messages (extend via `batchharbor.masking.additional-keys`). Masking is best-effort; avoid passing secrets as job parameters.
+- Without Spring Security, anyone with network access to the app can view the console.
+- All UI assets and fonts are bundled in the JAR with a strict CSP (no external requests).
+
+## Known limitations
+
+- Restart requires the `Job` bean to be present in the same application.
+- Standard `Tasklet` steps cannot be interrupted mid-execution; they stop once their method returns.
+- A node is considered dead after `batchharbor.heartbeat.stale-after` (default `60s`). If a node stalls longer than that (e.g. long GC pause or network partition) and resumes, recovering and restarting its job can duplicate work.
+- Does not launch new job instances or manage cron schedules.
+
+## Configuration
+
+| Property (`batchharbor.*`) | Default | Description |
+|---|---|---|
+| `enabled` | `true` | Enable or disable auto-configuration |
+| `path` | `/batchharbor` | Base URL path for the UI and API |
+| `viewer-role` | `BATCHHARBOR_VIEWER` | Role required for read access when Spring Security is active |
+| `time-zone` | JVM default | Time zone of the JVMs running Spring Batch jobs |
+| `schema.initialize` | `false` | Create `BATCHHARBOR_*` tables on startup |
+| `actions.enabled` | `false` | Allow mutating actions (requires Spring Security) |
+| `actions.role` | `BATCHHARBOR_OPERATOR` | Role required for mutating actions |
+| `actions.pool-size` | `4` | Max concurrent restarted jobs per node |
+| `heartbeat.interval` | `10s` | Heartbeat write interval |
+| `heartbeat.stale-after` | `60s` | Silence threshold before a node is treated as dead (must match across nodes) |
+| `shutdown.stop-jobs` | `false` | Stop host application jobs on graceful shutdown |
+| `shutdown.timeout` | `20s` | Max wait for running jobs to save progress on shutdown |
+| `cleanup.enabled` | `true` | Periodically prune old nodes and links to deleted executions |
+| `cleanup.retention` | `30d` | Retention period after last heartbeat / completion |
+| `masking.additional-keys` | `[]` | Extra parameter name substrings to mask |
+
+## Development
+
+Bug reports and PRs are welcome in [issues](https://github.com/brokensbruhh/batchharbor/issues). Building and running the full test suite requires JDK 17+ and Docker (for MySQL Testcontainers):
+
+```shell
+./mvnw verify
+```
+
+Planned next: launching jobs with parameters, duration trends, failure webhooks, Spring Boot 3.5 / Batch 5.2 support.
+
+## License
+
+[Apache 2.0](LICENSE). Independent project, not affiliated with the Spring team.

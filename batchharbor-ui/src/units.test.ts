@@ -1,0 +1,165 @@
+import { parseRoute } from './route'
+import { stepState, toRows } from './steps'
+import type { Step } from './api'
+import { describe, expect, it } from 'vitest'
+import type { Execution } from './api'
+import { needAttention } from './ListPage'
+import { NO_FILTERS, parseHash, toHash, toQuery } from './filters'
+import { formatDuration } from './format'
+import { chooseSpan, toBar } from './Tape'
+
+const NOW = Date.parse('2026-12-22T12:00:00Z')
+const DAY = 24 * 3_600_000
+const hoursAgo = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString()
+
+function execution(change: Partial<Execution>): Execution {
+  return {
+    id: 1,
+    instanceId: 1,
+    jobName: 'cleanup',
+    state: 'COMPLETED',
+    startedAt: hoursAgo(12),
+    endedAt: hoursAgo(6),
+    durationMs: 1000,
+    node: null,
+    ...change,
+  }
+}
+
+describe('filters', () => {
+  it('survive the address', () => {
+    const filters = { job: 'a&b=c #1', state: 'STUCK', period: '7d', cursor: 42 } as const
+    expect(parseHash(toHash(filters))).toEqual(filters)
+    expect(toHash(NO_FILTERS)).toBe('#/')
+  })
+
+  it('ignore nonsense in the address', () => {
+    expect(parseHash('#/?state=BROKEN&period=constructor&before=-1')).toEqual(NO_FILTERS)
+    expect(parseHash('')).toEqual(NO_FILTERS)
+  })
+
+  it('become a query', () => {
+    expect(toQuery({ ...NO_FILTERS, job: 'x y', state: 'FAILED', cursor: 7 }, NOW, 50)).toBe(
+      'executions?size=50&job=x+y&state=FAILED&cursor=7&from=2026-12-21T12%3A00%3A00.000Z',
+    )
+    expect(toQuery({ ...NO_FILTERS, period: 'all' }, NOW, 50)).toBe('executions?size=50')
+    expect(toQuery({ ...NO_FILTERS, state: 'STUCK' }, NOW, 50), 'old stuck jobs stay visible').not.toContain('from')
+  })
+})
+
+it.each([
+  [-5, '0 ms'],
+  [840, '840 ms'],
+  [59_999, '59 s'],
+  [184_000, '3 min 4 s'],
+  [7_200_000, '2 h'],
+  [7_205_000, '2 h'],
+  [90_061_000, '1 d 1 h'],
+])('formats %i ms as %s', (ms, text) => {
+  expect(formatDuration(ms)).toBe(text)
+})
+
+describe('a bar on the tape', () => {
+  it('has the place and the length of the execution', () => {
+    expect(toBar(execution({}), NOW, DAY)).toEqual({ left: 50, width: 25, silence: 0 })
+  })
+
+  it('is cut at the left edge', () => {
+    expect(toBar(execution({ startedAt: hoursAgo(100), endedAt: null, state: 'RUNNING' }), NOW, DAY)).toEqual({
+      left: 0,
+      width: 100,
+      silence: 0,
+    })
+  })
+
+  it('shows since when the node of a stuck job is silent', () => {
+    const node = { hostName: 'app-2', lastHeartbeatAt: hoursAgo(9) }
+    expect(toBar(execution({ endedAt: null, state: 'STUCK', node }), NOW, DAY)).toEqual({ left: 50, width: 50, silence: 0.75 })
+  })
+
+  it('does not exist before the start and outside of the tape', () => {
+    expect(toBar(execution({ startedAt: null }), NOW, DAY)).toBeNull()
+    expect(toBar(execution({ startedAt: hoursAgo(30), endedAt: hoursAgo(29) }), NOW, DAY)).toBeNull()
+  })
+})
+
+describe('the span of the tape', () => {
+  const started = (...hours: number[]) => hours.map((it, id) => execution({ id, startedAt: hoursAgo(it) }))
+
+  it('fits the data', () => {
+    expect(chooseSpan([], false, NOW).label).toBe('Last 10 min')
+    expect(chooseSpan(started(0.1), false, NOW).label).toBe('Last 10 min')
+    expect(chooseSpan(started(0.1, 2), false, NOW).label).toBe('Last 6 hours')
+    expect(chooseSpan(started(1, 23.9), false, NOW).label).toBe('Last 24 hours')
+  })
+
+  it('does not show hours that were not loaded', () => {
+    expect(chooseSpan(started(0.1, 2), true, NOW).label).toBe('Last hour')
+    expect(chooseSpan(started(0.01, 0.02), true, NOW).label).toBe('Last 10 min')
+  })
+})
+
+it('stuck executions come before jobs that failed last time', () => {
+  const stuck = execution({ id: 1, state: 'STUCK' })
+  const jobs = [execution({ id: 2 }), execution({ id: 3, state: 'FAILED' }), execution({ id: 9, state: 'UNKNOWN' }), stuck]
+  expect(needAttention({ stuck: [stuck], jobs }).map((it) => it.id)).toEqual([1, 9, 3])
+})
+
+it.each([
+  ['', { page: 'list' }],
+  ['#/?state=STUCK', { page: 'list' }],
+  ['#/run/42', { page: 'run', id: 42 }],
+  ['#/run/0', { page: 'list' }],
+  ['#/run/1e3', { page: 'list' }],
+  ['#/log', { page: 'log', cursor: null }],
+  ['#/log?before=7', { page: 'log', cursor: 7 }],
+  ['#/log?before=x', { page: 'log', cursor: null }],
+])('address %s leads to %o', (hash, route) => {
+  expect(parseRoute(hash)).toEqual(route)
+})
+
+it('a step left in STARTED is as alive as its job', () => {
+  expect((['RUNNING', 'STUCK', 'FAILED'] as const).map((it) => stepState('STARTED', it))).toEqual(['RUNNING', 'STUCK', 'UNKNOWN'])
+  expect(stepState('COMPLETED', 'STUCK')).toBe('COMPLETED')
+})
+
+const step = (name: string, change: Partial<Step> = {}): Step => ({
+  id: 1,
+  name,
+  status: 'COMPLETED',
+  startedAt: '2026-12-22T10:00:00Z',
+  endedAt: '2026-12-22T10:00:10Z',
+  durationMs: 10_000,
+  read: 10,
+  written: 9,
+  filtered: 0,
+  skipped: 1,
+  commits: 1,
+  rollbacks: 0,
+  exitMessage: null,
+  ...change,
+})
+
+it('partitions are one row, also when some were done by an earlier run', () => {
+  const rows = toRows({
+    execution: execution({ state: 'FAILED' }),
+    doneEarlier: [
+      { name: 'sync:p10', executionId: 1 },
+      { name: 'check', executionId: 1 },
+    ],
+    steps: [
+      step('manager', { status: 'FAILED' }),
+      step('sync:p9', { status: 'FAILED', endedAt: '2026-12-22T10:00:30Z' }),
+      step('sync:p2'),
+      step('lonely:p1'),
+    ],
+  })
+  expect(rows.map((it) => it.name)).toEqual(['check', 'manager', 'sync', 'lonely:p1'])
+  expect(rows[0]).toMatchObject({ doneIn: 1, state: 'COMPLETED' })
+  expect(rows[2]).toMatchObject({ state: 'FAILED', read: 20, written: 18, skipped: 2, endedAt: Date.parse('2026-12-22T10:00:30Z') })
+  expect(rows[2]!.parts.map((it) => [it.name, it.doneIn])).toEqual([
+    ['p9', null],
+    ['p2', null],
+    ['p10', 1],
+  ])
+})

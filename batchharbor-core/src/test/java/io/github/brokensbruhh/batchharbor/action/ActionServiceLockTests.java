@@ -1,0 +1,122 @@
+package io.github.brokensbruhh.batchharbor.action;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+
+import io.github.brokensbruhh.batchharbor.node.JobStarts;
+import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
+import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
+import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
+import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.OptimisticLockingFailureException;
+
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+class ActionServiceLockTests {
+
+	private final AuditRepository audit = mock(AuditRepository.class);
+
+	private final JobOperator operator = mock(JobOperator.class);
+
+	private final ActionRequest stop = new ActionRequest("key", 1, ActionType.STOP, "anna", null, null);
+
+	private final ExecutionDetails execution = mock(ExecutionDetails.class, RETURNS_DEEP_STUBS);
+
+	private ActionService service;
+
+	@BeforeEach
+	void runningExecution() {
+		given(this.execution.status()).willReturn(BatchStatus.STARTED);
+		ExecutionSummary summary = mock(ExecutionSummary.class);
+		given(summary.id()).willReturn(1L);
+		given(summary.jobName()).willReturn("job");
+		given(this.execution.summary()).willReturn(summary);
+		given(this.execution.attempts()).willReturn(List.of(summary));
+		ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
+		given(queries.findExecution(1)).willReturn(Optional.of(this.execution));
+		NodeRepository nodes = mock(NodeRepository.class);
+		given(nodes.liveness(1, Duration.ofSeconds(60))).willReturn(NodeLiveness.ALIVE);
+		JobRepository jobRepository = mock(JobRepository.class);
+		given(jobRepository.getJobExecution(1)).willReturn(new JobExecution(1, new JobInstance(1, "job"), new JobParameters()));
+		Job job = mock(Job.class);
+		given(job.isRestartable()).willReturn(true);
+		this.service = new ActionService(jobRepository, this.operator, (name) -> job, queries, nodes, this.audit,
+				new JobStarts(), "node", Duration.ofSeconds(60), 1);
+	}
+
+	/** The user gets an answer that makes sense, not "unexpected error". */
+	@ParameterizedTest
+	@ValueSource(classes = { DuplicateKeyException.class, CannotAcquireLockException.class })
+	void rejectsTheActionIfTheLockIsNeverFree(Class<? extends RuntimeException> reason) {
+		willThrow(reason).given(this.audit).begin(any(), any(), any());
+
+		assertThatExceptionOfType(ActionRejectedException.class).isThrownBy(() -> this.service.execute(this.stop))
+			.withMessageContaining("Try again");
+
+		verifyNoInteractions(this.operator);
+	}
+
+	@Test
+	void rejectsTheActionIfTheJobAlwaysGetsInTheWay() throws Exception {
+		given(this.operator.stop(any(JobExecution.class))).willThrow(CannotAcquireLockException.class);
+
+		assertThatExceptionOfType(ActionRejectedException.class).isThrownBy(() -> this.service.execute(this.stop))
+			.withMessageContaining("Try again");
+
+		verify(this.audit).finish(eq("key"), eq(ActionStatus.REJECTED), contains("Try again"), isNull());
+	}
+
+	/** Spring Batch marks the execution first and may fail after that. */
+	@Test
+	void aStopThatIsHalfDoneIsDone() throws Exception {
+		given(this.operator.stop(any(JobExecution.class))).willAnswer((call) -> {
+			given(this.execution.status()).willReturn(BatchStatus.STOPPED);
+			given(this.audit.find("key")).willReturn(Optional.of(mock(ActionRecord.class)));
+			throw new OptimisticLockingFailureException("wrong version");
+		});
+
+		this.service.execute(this.stop);
+
+		verify(this.operator).stop(any(JobExecution.class));
+		verify(this.audit).finish(eq("key"), eq(ActionStatus.SUCCEEDED), isNull(), isNull());
+	}
+
+	@Test
+	void doesNotStartJobsOnANodeThatShutsDown() {
+		given(this.execution.status()).willReturn(BatchStatus.FAILED);
+		this.service.refuseRestarts();
+
+		assertThatExceptionOfType(ActionRejectedException.class)
+			.isThrownBy(() -> this.service.execute(new ActionRequest("key", 1, ActionType.RESTART, "anna", null, "job")))
+			.withMessageContaining("shutting down");
+
+		verifyNoInteractions(this.operator);
+	}
+
+}

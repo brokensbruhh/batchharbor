@@ -1,0 +1,72 @@
+import type { Execution, ExecutionState } from './api'
+
+export const STATE_LABELS: Record<ExecutionState, string> = {
+  STUCK: 'Stuck',
+  FAILED: 'Failed',
+  RUNNING: 'Running',
+  STOPPING: 'Stopping',
+  STOPPED: 'Stopped',
+  COMPLETED: 'Completed',
+  ABANDONED: 'Abandoned',
+  UNKNOWN: 'Unknown',
+}
+
+const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const dayAndTime = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const mark = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+const number = new Intl.NumberFormat('en-GB')
+const full = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeStyle: 'long' })
+
+/** Only the time for today, the date as well for other days. */
+export function formatStart(iso: string, now: number): string {
+  const date = new Date(iso)
+  return date.toDateString() === new Date(now).toDateString() ? time.format(date) : dayAndTime.format(date)
+}
+
+export function formatMark(at: number): string {
+  return mark.format(new Date(at))
+}
+
+export function formatNumber(value: number): string {
+  return number.format(value)
+}
+
+export function formatFull(iso: string): string {
+  return full.format(new Date(iso))
+}
+
+export function isActive(state: ExecutionState): boolean {
+  return state === 'RUNNING' || state === 'STOPPING'
+}
+
+/** Duration in milliseconds (computed live while running), or null if unknown. */
+export function durationOf(execution: Execution, now: number): number | null {
+  if (isActive(execution.state) && execution.startedAt) {
+    return Math.max(0, now - Date.parse(execution.startedAt))
+  }
+  return execution.durationMs
+}
+
+/** Two units are enough: "2 h 5 min", "3 min 4 s", "840 ms". */
+export function formatDuration(ms: number): string {
+  if (ms < 1000) {
+    return `${Math.max(0, Math.round(ms))} ms`
+  }
+  const units: [string, number][] = [
+    ['d', 86_400],
+    ['h', 3600],
+    ['min', 60],
+    ['s', 1],
+  ]
+  let rest = Math.floor(ms / 1000)
+  const first = units.findIndex(([, size]) => rest >= size)
+  return units
+    .slice(first, first + 2)
+    .map(([name, size]) => {
+      const count = Math.floor(rest / size)
+      rest %= size
+      return count > 0 ? `${count} ${name}` : ''
+    })
+    .filter(Boolean)
+    .join(' ')
+}

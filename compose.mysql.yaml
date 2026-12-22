@@ -1,0 +1,19 @@
+# Replaces PostgreSQL with MySQL, see compose.yaml.
+services:
+  db:
+    image: mysql:8.4
+    environment: !override
+      MYSQL_DATABASE: batchharbor
+      MYSQL_USER: batchharbor
+      MYSQL_PASSWORD: batchharbor
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -ubatchharbor -pbatchharbor --silent"]
+
+  app-1:
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/batchharbor
+
+  app-2:
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/batchharbor

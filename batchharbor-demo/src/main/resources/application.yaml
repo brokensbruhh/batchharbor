@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: batchharbor-demo
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: always
+  sql:
+    init:
+      mode: always
+      # Both demo nodes may create the tables at the same moment.
+      continue-on-error: true
+batchharbor:
+  actions:
+    enabled: true
+  shutdown:
+    stop-jobs: true
+  schema:
+    initialize: true
+demo:
+  import:
+    chunk-size: 100
+  report-delay-ms: 1000

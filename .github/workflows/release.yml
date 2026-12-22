@@ -1,0 +1,41 @@
+name: Release
+
+# git tag v0.1.0 && git push origin v0.1.0
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Without these secrets only the GitHub release is made.
+      CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+      CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+      MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - name: The tag must be the version of the project
+        run: test "v$(sh ./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout -N)" = "$GITHUB_REF_NAME"
+      # The tests have passed on main already.
+      - run: sh ./mvnw -B -ntp -Prelease -DskipTests -Dgpg.skip verify
+      # Uploads for a check. The last step is a click on https://central.sonatype.com/publishing
+      - run: sh ./mvnw -B -ntp -Prelease -DskipTests deploy
+        if: env.CENTRAL_USERNAME != ''
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

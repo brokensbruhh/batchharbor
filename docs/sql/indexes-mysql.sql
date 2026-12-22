@@ -1,0 +1,4 @@
+-- Optional. MySQL already indexes the foreign keys of the Spring Batch tables.
+-- Change the prefix if you use your own.
+CREATE INDEX BATCHHARBOR_IX_EXECUTION_STATUS ON BATCH_JOB_EXECUTION (STATUS, JOB_EXECUTION_ID);
+CREATE INDEX BATCHHARBOR_IX_EXECUTION_CREATED ON BATCH_JOB_EXECUTION (CREATE_TIME);

@@ -1,0 +1,48 @@
+# The demo on PostgreSQL:  docker compose up --build
+# Then open http://localhost:8080 (another port: BATCHHARBOR_PORT=9090)
+# Users: viewer / viewer, operator / operator
+# The demo on MySQL:       docker compose -f compose.yaml -f compose.mysql.yaml up --build
+# Start from scratch:      docker compose down
+name: batchharbor
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: batchharbor
+      POSTGRES_USER: batchharbor
+      POSTGRES_PASSWORD: batchharbor
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U batchharbor"]
+      interval: 2s
+      retries: 60
+
+  app-1:
+    image: batchharbor-demo
+    build: .
+    environment: &app-environment
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/batchharbor
+      SPRING_DATASOURCE_USERNAME: batchharbor
+      SPRING_DATASOURCE_PASSWORD: batchharbor
+      DEMO_SCENARIO: ${DEMO_SCENARIO:-main}
+    # Longer than batchharbor.shutdown.timeout, otherwise Docker kills the jobs after 10 seconds.
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:${BATCHHARBOR_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Dies in the middle of settleOrders on purpose and stays dead.
+  app-2:
+    image: batchharbor-demo
+    build: .
+    environment:
+      <<: *app-environment
+      DEMO_SCENARIO: crash
+      SPRING_MAIN_WEB_APPLICATION_TYPE: none
+      DEMO_CRASH_AT_ORDER: "25"
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
