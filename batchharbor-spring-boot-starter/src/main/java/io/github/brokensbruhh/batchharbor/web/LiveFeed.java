@@ -200,7 +200,7 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		}
 	}
 
-	int openStreams() {
+	public int openStreams() {
 		return this.activeClients.get();
 	}
 
@@ -347,7 +347,7 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 			client.version = this.version;
 			client.offer(message());
 		}
-		else if (now - client.offeredAt > this.timing.idle().toNanos() && !client.isSending()) {
+		else if (now - client.offeredAt() > this.timing.idle().toNanos() && !client.isSending()) {
 			// Send an empty update so proxies stay open and the UI keeps its clock offset.
 			client.offer(new ApiModel.Update(this.clock.instant(), this.failed, null));
 		}
@@ -501,6 +501,10 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 		private synchronized boolean isSending() {
 			return this.sending;
+		}
+
+		private synchronized long offeredAt() {
+			return this.offeredAt;
 		}
 
 		private void offer(ApiModel.Update message) {
