@@ -11,7 +11,7 @@ export function App() {
   const route = parseRoute(useHash())
   const session = usePolling('session', 0, (signal) => get<Session>('session', signal), 300_000)
   const live = useLive()
-  useTicking()
+  const clock = useTicking()
   const place = route.page === 'run' ? route.id : route.page
   useEffect(() => {
     // The browser keeps the position for Back, but a page that has just been opened starts at its top.
@@ -43,15 +43,14 @@ export function App() {
             <p>{live.error.message}. Ask the administrator of this application for access.</p>
           </div>
         ) : (
-          <Page route={route} live={live} denial={session.data?.denial ?? null} />
+          <Page route={route} live={live} now={clock + live.clockOffset} denial={session.data?.denial ?? null} />
         )}
       </main>
     </>
   )
 }
 
-function Page({ route, live, denial }: { route: Route; live: Live; denial: string | null }) {
-  const now = Date.now() + live.clockOffset
+function Page({ route, live, now, denial }: { route: Route; live: Live; now: number; denial: string | null }) {
   switch (route.page) {
     case 'run':
       return <RunPage key={route.id} id={route.id} live={live} now={now} denial={denial} />
