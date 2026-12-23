@@ -430,13 +430,16 @@ public class ExecutionQueryRepository {
 
 		public synchronized Dashboard read(Instant since) {
 			Instant now = ExecutionQueryRepository.this.clock.instant();
+			Map<String, Long> currentIds = this.latestIdsByJob;
+			long currentWatermark = this.watermarkId;
+			Instant lastFullSync = this.fullSyncAt;
 			SnapshotState next = Objects.requireNonNull(ExecutionQueryRepository.this.snapshot.execute((status) -> {
-				boolean fullSync = this.fullSyncAt == null
-						|| !now.isBefore(this.fullSyncAt.plus(FULL_SYNC_INTERVAL));
+				boolean fullSync = lastFullSync == null
+						|| !now.isBefore(lastFullSync.plus(FULL_SYNC_INTERVAL));
 				List<ExecutionSummary> jobs;
 				Map<String, Long> nextIds;
 				long nextWatermark;
-				Instant nextFullSyncAt = this.fullSyncAt;
+				Instant nextFullSyncAt = lastFullSync;
 				if (fullSync) {
 					jobs = findLatestExecutionOfEachJob();
 					nextIds = indexByJob(jobs);
@@ -444,9 +447,9 @@ public class ExecutionQueryRepository {
 					nextFullSyncAt = now;
 				}
 				else {
-					long fromId = Math.max(0L, this.watermarkId - DELTA_LOOKBACK);
-					Map<String, Long> merged = new HashMap<>(this.latestIdsByJob);
-					long candidateWatermark = this.watermarkId;
+					long fromId = Math.max(0L, currentWatermark - DELTA_LOOKBACK);
+					Map<String, Long> merged = new HashMap<>(currentIds);
+					long candidateWatermark = currentWatermark;
 					for (Map.Entry<String, Long> entry : findLatestIdsSince(fromId).entrySet()) {
 						merged.merge(entry.getKey(), entry.getValue(), Math::max);
 						if (entry.getValue() > candidateWatermark) {
