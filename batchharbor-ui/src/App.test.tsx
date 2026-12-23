@@ -130,7 +130,7 @@ it('puts broken jobs first and says since when the node is silent', async () => 
   render(<App />)
   const attention = await screen.findByRole('table', { name: 'Needs attention' })
   expect(within(attention).getAllByRole('rowheader').map((it) => it.textContent)).toEqual(['settleOrders', 'importPayments'])
-  expect(attention.textContent).toMatch(/app-2 silent since \d\d:\d\d/)
+  expect(attention.textContent).toMatch(/app-2 silent since (?:\d{1,2} [A-Z][a-z]{2}, )?\d\d:\d\d/)
   expect(await screen.findByText('Live')).toBeTruthy()
   expect(screen.getByText('anna')).toBeTruthy()
   expect(document.title).toBe('(1 stuck) BatchHarbor')

@@ -111,7 +111,8 @@
         <dependency>
           <groupId>ch.vorburger.mariaDB4j</groupId>
           <artifactId>mariaDB4j-db-winx64</artifactId>
-          <version>11.8.6</version>
+          <!-- mariaDB4j-core looks for exactly this version. Update both together. -->
+          <version>11.4.5</version>
           <scope>test</scope>
         </dependency>
       </dependencies>

@@ -115,10 +115,12 @@ public class BatchHarborAutoConfiguration {
 	ActionService batchHarborActionService(JobRepository jobRepository, JobOperator jobOperator,
 			ObjectProvider<JobRegistry> jobRegistry, ObjectProvider<Job> jobs, ExecutionQueryRepository queries,
 			NodeRepository nodes, AuditRepository audit, JobStarts jobStarts, NodeHeartbeat heartbeat,
-			BatchHarborProperties properties) {
+			BatchHarborProperties properties, ObjectProvider<ActionService.ActionListener> listeners) {
+		ActionService.ActionListener listener = (type, outcome, duration) -> listeners
+			.forEach((it) -> it.onAction(type, outcome, duration));
 		return new ActionService(jobRepository, jobOperator, (name) -> findJob(name, jobRegistry, jobs), queries, nodes,
 				audit, jobStarts, heartbeat.nodeId(), properties.heartbeat().staleAfter(),
-				properties.actions().poolSize());
+				properties.actions().poolSize(), listener);
 	}
 
 	@Bean

@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ForbiddenError, get, readEvents, SignedOutError, type Dashboard, type Update } from './api'
 
 /** Fallback to GET /dashboard if an intervening proxy buffers the SSE stream. */
@@ -132,15 +132,21 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-/** Triggers a 1 Hz re-render while visible so active execution durations tick live. */
-export function useTicking() {
-  const [, tick] = useReducer((count: number) => count + 1, 0)
+/** Returns the current timestamp, updating at 1 Hz while visible so active durations tick live. */
+export function useTicking(): number {
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const timer = setInterval(() => {
+    const update = () => {
       if (!document.hidden) {
-        tick()
+        setNow(Date.now())
       }
-    }, 1000)
-    return () => clearInterval(timer)
+    }
+    const timer = setInterval(update, 1000)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
   }, [])
+  return now
 }

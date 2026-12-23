@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ActionBar } from './actions'
 import { ActionTable } from './ActionTable'
 import { ApiError, get, type ActionList, type Dashboard, type Details, type Execution } from './api'
@@ -56,8 +56,13 @@ function hasUnseenAttempt(dashboard: Dashboard, instanceId: number, attempts: Ex
 
 export function RunPage({ id, live, now, denial }: RunPageProps) {
   const [changes, setChanges] = useState(0)
-  const [liveChanges, setLiveChanges] = useState(0)
-  const version = liveChanges + changes
+  const [seen, setSeen] = useState<{ id: number; instanceId: number | null; fingerprint: string | null; count: number }>({
+    id,
+    instanceId: null,
+    fingerprint: null,
+    count: 0,
+  })
+  const version = seen.count + changes
   const { data, error } = usePolling(`run/${id}`, version, (signal) => get<Details>('executions/' + id, signal), pauseAfter)
   const log = usePolling(`run/${id}/log`, version, (signal) => get<ActionList>(`audit?size=50&execution=${id}`, signal))
   const instanceId = data?.execution.instanceId ?? null
@@ -65,41 +70,20 @@ export function RunPage({ id, live, now, denial }: RunPageProps) {
   const idFingerprint = runFingerprint(live.dashboard, id, null)
   const unseenAttempt =
     live.dashboard !== null && instanceId !== null && data !== null && hasUnseenAttempt(live.dashboard, instanceId, data.attempts)
-  const seen = useRef<{ id: number; instanceId: number | null; fingerprint: string | null }>({
-    id,
-    instanceId: null,
-    fingerprint: null,
-  })
   const jobName = data?.execution.jobName
 
-  useEffect(() => {
-    const prev = seen.current
-    if (prev.id !== id) {
-      seen.current = { id, instanceId, fingerprint }
-      return
+  if (seen.id !== id) {
+    setSeen({ id, instanceId, fingerprint, count: 0 })
+  } else if (fingerprint !== null) {
+    if (seen.fingerprint === null) {
+      setSeen({ id, instanceId, fingerprint, count: unseenAttempt ? seen.count + 1 : seen.count })
+    } else if (seen.instanceId === null && instanceId !== null) {
+      const changed = idFingerprint !== seen.fingerprint || unseenAttempt
+      setSeen({ id, instanceId, fingerprint, count: changed ? seen.count + 1 : seen.count })
+    } else if (seen.fingerprint !== fingerprint) {
+      setSeen({ id, instanceId, fingerprint, count: seen.count + 1 })
     }
-    if (fingerprint === null) {
-      return
-    }
-    if (prev.fingerprint === null) {
-      seen.current = { id, instanceId, fingerprint }
-      if (unseenAttempt) {
-        setLiveChanges((it) => it + 1)
-      }
-      return
-    }
-    if (prev.instanceId === null && instanceId !== null) {
-      seen.current = { id, instanceId, fingerprint }
-      if (idFingerprint !== prev.fingerprint || unseenAttempt) {
-        setLiveChanges((it) => it + 1)
-      }
-      return
-    }
-    if (prev.fingerprint !== fingerprint) {
-      seen.current = { id, instanceId, fingerprint }
-      setLiveChanges((it) => it + 1)
-    }
-  }, [id, instanceId, fingerprint, idFingerprint, unseenAttempt])
+  }
 
   useEffect(() => {
     document.title = `${jobName ? jobName + ' ' : ''}#${id} – BatchHarbor`
