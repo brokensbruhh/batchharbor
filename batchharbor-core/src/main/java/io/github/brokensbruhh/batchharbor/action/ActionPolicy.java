@@ -108,14 +108,14 @@ final class ActionPolicy {
 				warnings.add("It is not known whether the job has really stopped. "
 						+ "If it is still working, the same data will be processed twice.");
 			}
-			if (facts.interruptedTasklets() == null) {
+			List<String> tasklets = facts.interruptedTasklets();
+			if (tasklets == null) {
 				warnings.add("BatchHarbor could not read its steps, see the application log. "
 						+ "A step that has no saved position will repeat all its work.");
 			}
-			else if (!facts.interruptedTasklets().isEmpty()) {
+			else if (!tasklets.isEmpty()) {
 				warnings.add("These steps have no saved position and will repeat all their work, "
-						+ "even if it was done before the stop: " + String.join(", ", facts.interruptedTasklets())
-						+ ".");
+						+ "even if it was done before the stop: " + String.join(", ", tasklets) + ".");
 			}
 		}
 		return warnings.isEmpty() ? ActionDecision.allow(ActionType.RESTART)

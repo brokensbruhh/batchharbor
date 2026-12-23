@@ -63,7 +63,8 @@ final class ApiModel {
 			@Nullable Instant endedAt, @Nullable Long durationMs, @Nullable Node node) {
 
 		static Execution of(ExecutionSummary it) {
-			Node node = (it.node() != null) ? new Node(it.node().hostName(), it.node().lastHeartbeatAt()) : null;
+			ExecutionSummary.Node source = it.node();
+			Node node = (source != null) ? new Node(source.hostName(), source.lastHeartbeatAt()) : null;
 			return new Execution(it.id(), it.instanceId(), it.jobName(), it.state(), it.startedAt(), it.endedAt(),
 					millis(it.duration()), node);
 		}
