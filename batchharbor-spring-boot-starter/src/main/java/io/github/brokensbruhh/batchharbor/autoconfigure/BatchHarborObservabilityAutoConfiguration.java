@@ -51,7 +51,8 @@ public class BatchHarborObservabilityAutoConfiguration {
 	@ConditionalOnBean(LiveFeed.class)
 	static class WebMetricsConfiguration {
 
-		@Bean
+		// Only by qualifier, so that it never competes with an IntSupplier of the host application.
+		@Bean(defaultCandidate = false)
 		IntSupplier batchHarborOpenStreams(LiveFeed liveFeed) {
 			return liveFeed::openStreams;
 		}

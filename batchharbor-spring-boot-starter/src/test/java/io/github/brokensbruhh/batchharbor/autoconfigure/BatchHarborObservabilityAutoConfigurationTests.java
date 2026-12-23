@@ -8,6 +8,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.IntSupplier;
 
 import javax.sql.DataSource;
 
@@ -40,11 +41,14 @@ import org.springframework.batch.core.job.JobInstance;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -243,6 +247,31 @@ class BatchHarborObservabilityAutoConfigurationTests {
 				.hasSingleBean(BatchHarborMetrics.class)
 				.doesNotHaveBean("batchHarborOpenStreams")
 				.hasSingleBean(BatchHarborHealthIndicator.class));
+	}
+
+	@Test
+	void hostApplicationCanInjectItsOwnIntSupplier() {
+		this.runner.withBean(LiveFeed.class, () -> mock(LiveFeed.class))
+			.withUserConfiguration(HostConfiguration.class)
+			.run((context) -> assertThat(context).hasNotFailed()
+				.hasBean("batchHarborOpenStreams")
+				.getBean("hostValue")
+				.isEqualTo(7));
+	}
+
+	@Configuration(proxyBeanMethods = false)
+	static class HostConfiguration {
+
+		@Bean
+		IntSupplier hostSupplier() {
+			return () -> 7;
+		}
+
+		@Bean
+		Integer hostValue(ObjectProvider<IntSupplier> supplier) {
+			return supplier.getObject().getAsInt();
+		}
+
 	}
 
 }
