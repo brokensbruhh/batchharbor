@@ -20,7 +20,10 @@ final class RequestParams {
 	}
 
 	static int pageSize(ServerRequest request) {
-		int size = param(request, "size", Integer::valueOf, DEFAULT_PAGE_SIZE);
+		Integer size = param(request, "size", Integer::valueOf, null);
+		if (size == null) {
+			return DEFAULT_PAGE_SIZE;
+		}
 		if (size < 1 || size > ExecutionQueryRepository.MAX_PAGE_SIZE) {
 			throw new ApiException(HttpStatus.BAD_REQUEST,
 					"Parameter 'size' must be between 1 and " + ExecutionQueryRepository.MAX_PAGE_SIZE);
