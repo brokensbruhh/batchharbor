@@ -2,10 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+- Optional Micrometer meters `batchharbor.executions.stuck`, `batchharbor.nodes.alive`, `batchharbor.live.streams`, `batchharbor.actions` and `batchharbor.actions.duration`.
+- Optional Spring Boot health contributor `batchHarbor`.
+- CI checks: ESLint, SpotBugs, JaCoCo reports and release packaging.
+
+### Changed
+- The live dashboard reads only recent executions between full reads every 5 minutes.
+- Metadata queries time out after 10 seconds.
+- Each node serves at most 200 open dashboard streams with 32 sender threads.
+- The run page reloads only when its own job changes.
+- New optional PostgreSQL indexes in `docs/sql/indexes-postgresql.sql`: `(JOB_INSTANCE_ID, JOB_EXECUTION_ID)` and `(JOB_INSTANCE_ID, JOB_NAME)`. If you ran this script for `0.1.0`, first run `DROP INDEX CONCURRENTLY BATCHHARBOR_IX_EXECUTION_INSTANCE;`: the index has new columns under the same name.
+
 ### Security
 - Mask secrets via `SecretMasker` before persisting `BATCHHARBOR_EXECUTION_NODE.FAILURE_CAUSE` and `BATCHHARBOR_AUDIT.REASON`.
 
 ### Fixed
+- A repeated click with the same `Idempotency-Key` could be rejected if the first one finished in between. It now returns the first result.
 - Normalize CRLF (`\r\n`) and split `\r` boundaries in the frontend SSE parser (`readEvents`).
 - Scope Windows-only `mariaDB4j-db-winx64` test dependency to a Windows-activated Maven profile.
 - Add `BATCHHARBOR_IX_AUDIT_NODE` index on `BATCHHARBOR_AUDIT` to speed up `NodeCleanup` queries. Existing MySQL installations upgrading from `0.1.0` should run `CREATE INDEX BATCHHARBOR_IX_AUDIT_NODE ON BATCHHARBOR_AUDIT (NODE_ID, ACTIVE_EXECUTION_ID);` manually.
