@@ -42,7 +42,7 @@ Without Docker (uses embedded PostgreSQL on port `15432`, JDK 17+ required):
 
 ## Installation
 
-Requires Java 17+, Spring Boot 4.2 (Spring MVC), and PostgreSQL or MySQL.
+Requires Java 17+, Spring Boot 4.0-4.2 (Spring MVC), and PostgreSQL or MySQL.
 
 Add the starter from Maven Central:
 

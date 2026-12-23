@@ -44,6 +44,36 @@ jobs:
             **/target/surefire-reports
             **/target/worker-logs
 
+  # The parent in pom.xml is the newest supported Spring Boot. This job tests the older ones.
+  spring-boot:
+    name: Spring Boot ${{ matrix.boot }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        boot: [4.0.11, 4.1.4]
+    env:
+      BOOT: ${{ matrix.boot }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+      - run: |
+          sed -i "/<artifactId>spring-boot-starter-parent</{n;s|<version>.*</version>|<version>$BOOT</version>|}" pom.xml
+          grep -F "<version>$BOOT</version>" pom.xml
+      - run: sh ./mvnw -B -ntp test -Dsurefire.failIfNoSpecifiedTests=false '-Dtest=!QueryBenchmark'
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-reports-boot-${{ matrix.boot }}
+          path: |
+            **/target/surefire-reports
+            **/target/worker-logs
+
   # Checks javadoc doclint, sources JARs, SpotBugs, and release packaging on every push and PR.
   release-check:
     name: Release check

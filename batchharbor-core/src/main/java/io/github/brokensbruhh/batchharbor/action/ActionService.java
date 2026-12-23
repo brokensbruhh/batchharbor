@@ -24,7 +24,6 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
-import org.springframework.batch.core.BatchConstants;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
@@ -46,6 +45,11 @@ public class ActionService implements DisposableBean {
 	private static final Log logger = LogFactory.getLog(ActionService.class);
 
 	private static final int MAX_ATTEMPTS = 10;
+
+	/** Written here because Spring Batch 6.0 and 6.1 keep these keys in different classes. */
+	private static final String STEP_TYPE_KEY = "batch.stepType";
+
+	private static final String TASKLET_TYPE_KEY = "batch.taskletType";
 
 	/** Chunk steps built with the old API are tasklets too, but they do save their position. */
 	private static final String CHUNK_TASKLET = "org.springframework.batch.core.step.item.ChunkOrientedTasklet";
@@ -444,8 +448,8 @@ public class ActionService implements DisposableBean {
 	}
 
 	private static boolean isTasklet(StepExecution step) {
-		return TaskletStep.class.getName().equals(step.getExecutionContext().get(BatchConstants.BATCH_STEP_TYPE))
-				&& !CHUNK_TASKLET.equals(step.getExecutionContext().get(BatchConstants.BATCH_TASKLET_TYPE));
+		return TaskletStep.class.getName().equals(step.getExecutionContext().get(STEP_TYPE_KEY))
+				&& !CHUNK_TASKLET.equals(step.getExecutionContext().get(TASKLET_TYPE_KEY));
 	}
 
 	private void fail(ActionRequest request, Throwable ex) {
