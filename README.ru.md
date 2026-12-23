@@ -26,13 +26,7 @@ docker compose up --build
 
 Нужны Java 17+, Spring Boot 4.2 (Spring MVC) и PostgreSQL или MySQL.
 
-В Maven Central артефактов пока нет — сначала соберите их локально:
-
-```shell
-./mvnw install -DskipTests
-# Windows PowerShell:
-.\mvnw.cmd install -DskipTests
-```
+Добавьте стартер из Maven Central:
 
 ```xml
 <dependency>

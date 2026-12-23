@@ -3,6 +3,7 @@
 Web console for Spring Batch: inspect failed steps, detect stuck runs, and restart jobs safely.
 
 [![CI](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml/badge.svg)](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.brokensbruhh/batchharbor-spring-boot-starter)](https://central.sonatype.com/artifact/io.github.brokensbruhh/batchharbor-spring-boot-starter)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 [По-русски](README.ru.md)
@@ -43,15 +44,7 @@ Without Docker (uses embedded PostgreSQL on port `15432`, JDK 17+ required):
 
 Requires Java 17+, Spring Boot 4.2 (Spring MVC), and PostgreSQL or MySQL.
 
-Artifacts are not published to Maven Central yet. Install them locally first:
-
-```shell
-./mvnw install -DskipTests
-# Windows PowerShell:
-.\mvnw.cmd install -DskipTests
-```
-
-Add the starter:
+Add the starter from Maven Central:
 
 ```xml
 <dependency>
