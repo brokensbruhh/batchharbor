@@ -130,6 +130,26 @@ Design notes, benchmarks, and test findings are documented in [docs/adr](docs/ad
 
 Based on their READMEs as of December 2026. Use Micrometer + Prometheus/Grafana for alerting and long-term metric trends (it pairs well alongside BatchHarbor). Use Seldon if you need schedule management; use `spring-batch-dashboard` if you only need a standalone read-only viewer without modifying the host app. Spring Cloud Data Flow is no longer maintained as open source.
 
+## Monitoring
+
+With Micrometer on the classpath the starter registers these meters:
+
+| Meter | Type | Description |
+|---|---|---|
+| `batchharbor.executions.stuck` | gauge | Unfinished executions whose node stopped sending heartbeats, regardless of age |
+| `batchharbor.nodes.alive` | gauge | Nodes with a fresh heartbeat |
+| `batchharbor.live.streams` | gauge | Open dashboard streams on this node |
+| `batchharbor.actions` | counter | Operator actions, tagged with `type` and `outcome` |
+| `batchharbor.actions.duration` | timer | Duration of these actions, same tags |
+
+The first two gauges are read from the shared database, so every node reports the same value. Use `max`, not `sum`, in an alert:
+
+```promql
+max(batchharbor_executions_stuck) > 0
+```
+
+With Spring Boot Actuator the `batchHarbor` health contributor reports `DOWN` if this node cannot send its heartbeat or read the database. Stuck executions appear in the details and do not change the status.
+
 ## Security
 
 - Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.

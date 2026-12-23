@@ -3,6 +3,7 @@ package io.github.brokensbruhh.batchharbor.node;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -10,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.jspecify.annotations.Nullable;
 
 import org.springframework.context.SmartLifecycle;
 
@@ -31,6 +33,10 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	private volatile ScheduledExecutorService scheduler;
 
+	private volatile @Nullable Instant lastBeatAt;
+
+	private volatile @Nullable String lastError;
+
 	public NodeHeartbeat(NodeRepository repository, Duration interval) {
 		this.repository = repository;
 		this.interval = interval;
@@ -38,6 +44,14 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	public String nodeId() {
 		return this.nodeId;
+	}
+
+	public @Nullable Instant lastBeatAt() {
+		return this.lastBeatAt;
+	}
+
+	public @Nullable String lastError() {
+		return this.lastError;
 	}
 
 	@Override
@@ -58,10 +72,14 @@ public class NodeHeartbeat implements SmartLifecycle {
 	private void beat() {
 		try {
 			this.repository.heartbeat(this.nodeId, this.hostName);
+			this.lastBeatAt = Instant.now();
+			this.lastError = null;
 		}
 		catch (RuntimeException ex) {
+			String message = ex.getMessage();
+			this.lastError = (message != null && !message.isBlank()) ? message : ex.getClass().getSimpleName();
 			// Monitoring must never break the application, and an exception would cancel the schedule.
-			logger.warn("BatchHarbor heartbeat failed: " + ex.getMessage());
+			logger.warn("BatchHarbor heartbeat failed: " + this.lastError);
 		}
 	}
 

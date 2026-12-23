@@ -26,6 +26,7 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
@@ -116,6 +117,17 @@ class ActionServiceLockTests {
 			.isThrownBy(() -> this.service.execute(new ActionRequest("key", 1, ActionType.RESTART, "anna", null, "job")))
 			.withMessageContaining("shutting down");
 
+		verifyNoInteractions(this.operator);
+	}
+
+	@Test
+	void returnsEarlierResultWhenSameKeyFinishesBeforePolicyCheck() {
+		given(this.execution.status()).willReturn(BatchStatus.STOPPED);
+		ActionRecord earlier = new ActionRecord(7, "key", 1, ActionType.STOP, ActionStatus.SUCCEEDED, "anna", null, null,
+				null, null, null, null, null);
+		given(this.audit.find("key")).willReturn(Optional.empty(), Optional.of(earlier));
+
+		assertThat(this.service.execute(this.stop)).isSameAs(earlier);
 		verifyNoInteractions(this.operator);
 	}
 
