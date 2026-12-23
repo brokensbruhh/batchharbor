@@ -38,7 +38,7 @@ docker compose up --build
 <dependency>
   <groupId>io.github.brokensbruhh</groupId>
   <artifactId>batchharbor-spring-boot-starter</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
