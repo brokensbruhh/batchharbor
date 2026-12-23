@@ -24,7 +24,7 @@ docker compose up --build
 
 ## Подключение
 
-Нужны Java 17+, Spring Boot 4.2 (Spring MVC) и PostgreSQL или MySQL.
+Нужны Java 17+, Spring Boot 4.0-4.2 (Spring MVC) и PostgreSQL или MySQL.
 
 Добавьте стартер из Maven Central:
 

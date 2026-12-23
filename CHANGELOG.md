@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Spring Boot 4.0 and 4.1 are supported and tested. Version 0.2.0 works on them too.
+
 ## [0.2.0] - 2026-12-23
 
 ### Upgrading from 0.1.0
