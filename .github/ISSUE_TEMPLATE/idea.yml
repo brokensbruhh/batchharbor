@@ -1,0 +1,15 @@
+name: Idea
+description: Something is missing or could work better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Tell about the situation at work, not only about the button you would add.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
