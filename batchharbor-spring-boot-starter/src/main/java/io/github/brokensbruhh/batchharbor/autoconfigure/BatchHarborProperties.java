@@ -13,18 +13,18 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 /**
  * BatchHarbor settings.
  *
- * @param enabled whether BatchHarbor is active
- * @param path where the console is served, relative to the context path
- * @param viewerRole role required for read access when Spring Security is configured;
+ * @param enabled Whether BatchHarbor is active
+ * @param path Where the console is served, relative to the context path
+ * @param viewerRole Role required for read access when Spring Security is configured;
  * the operator role also grants read access
- * @param timeZone time zone of the JVMs that run the jobs, by default the zone of this JVM.
+ * @param timeZone Time zone of the JVMs that run the jobs, by default the zone of this JVM.
  * Spring Batch stores local time without a zone
- * @param schema database schema settings
- * @param heartbeat node heartbeat settings
- * @param actions settings of operations on jobs
- * @param shutdown what happens to running jobs when the application stops
- * @param cleanup deletion of old rows of BatchHarbor
- * @param masking which values to hide
+ * @param schema Database schema settings
+ * @param heartbeat Node heartbeat settings
+ * @param actions Settings of operations on jobs
+ * @param shutdown What happens to running jobs when the application stops
+ * @param cleanup Deletion of old rows of BatchHarbor
+ * @param masking Which values to hide
  */
 @ConfigurationProperties("batchharbor")
 public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @DefaultValue("/batchharbor") String path,
@@ -42,14 +42,14 @@ public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @Defa
 	}
 
 	/**
-	 * @param initialize whether to create the BATCHHARBOR_* tables on startup
+	 * @param initialize Whether to create the BATCHHARBOR_* tables on startup
 	 */
 	public record Schema(@DefaultValue("false") boolean initialize) {
 	}
 
 	/**
-	 * @param interval how often a node reports that it is alive
-	 * @param staleAfter silence after which a node is considered dead. Must be the same on all nodes
+	 * @param interval How often a node reports that it is alive
+	 * @param staleAfter Silence after which a node is considered dead. Must be the same on all nodes
 	 */
 	public record Heartbeat(@DefaultValue("10s") Duration interval, @DefaultValue("60s") Duration staleAfter) {
 
@@ -67,9 +67,9 @@ public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @Defa
 	}
 
 	/**
-	 * @param enabled whether jobs can be controlled from the console. Requires Spring Security
-	 * @param role role that a user needs for that
-	 * @param poolSize how many restarted jobs may run on this node at the same time
+	 * @param enabled Whether jobs can be controlled from the console. Requires Spring Security
+	 * @param role Role that a user needs to control jobs
+	 * @param poolSize How many restarted jobs may run on this node at the same time
 	 */
 	public record Actions(@DefaultValue("false") boolean enabled, @DefaultValue("BATCHHARBOR_OPERATOR") String role,
 			@DefaultValue("4") int poolSize) {
@@ -83,9 +83,9 @@ public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @Defa
 	}
 
 	/**
-	 * @param stopJobs whether to stop all jobs of the application when it shuts down, so that they
+	 * @param stopJobs Whether to stop all jobs of the application when it shuts down, so that they
 	 * can be restarted from the same place. Jobs restarted from the console are always stopped
-	 * @param timeout max wait for running jobs to stop. Should be shorter than
+	 * @param timeout How long to wait for running jobs to stop. Should be shorter than
 	 * spring.lifecycle.timeout-per-shutdown-phase and the container grace period
 	 */
 	public record Shutdown(@DefaultValue("false") boolean stopJobs, @DefaultValue("20s") Duration timeout) {
@@ -100,8 +100,8 @@ public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @Defa
 	}
 
 	/**
-	 * @param enabled whether to prune expired nodes and links to purged executions
-	 * @param retention retention window after the node's last heartbeat
+	 * @param enabled Whether to delete rows about old nodes and deleted executions
+	 * @param retention How long to keep them after the last heartbeat of the node
 	 */
 	public record Cleanup(@DefaultValue("true") boolean enabled, @DefaultValue("30d") Duration retention) {
 
@@ -115,7 +115,7 @@ public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @Defa
 	}
 
 	/**
-	 * @param additionalKeys parts of parameter names whose values are hidden, in addition to
+	 * @param additionalKeys Parts of parameter names whose values are hidden, in addition to
 	 * password, secret, token, key and similar
 	 */
 	public record Masking(@DefaultValue List<String> additionalKeys) {
