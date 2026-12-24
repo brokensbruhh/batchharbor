@@ -113,7 +113,8 @@ abstract class AbstractTwoJvmTests {
 	 */
 	@Test
 	void springBatchItselfRestartsAStoppedJobWhoseLastChunkIsStillRunning() throws Exception {
-		try (WorkerJvm worker = startWorker("early", 60, 100)) {
+		// A chunk takes three seconds, so the restart is in time even on a busy machine.
+		try (WorkerJvm worker = startWorker("early", 60, 300)) {
 			long id = awaitProgress("early", 20);
 			this.jobOperator.stop(execution(id));
 
