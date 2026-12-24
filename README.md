@@ -10,7 +10,7 @@ Web console for Spring Batch: inspect failed steps, detect stuck runs, and resta
 
 ![Recovering and restarting a job after its node crashed](docs/images/incident.gif)
 
-Drop-in Spring Boot starter for debugging and recovering Spring Batch incidents without writing SQL against `BATCH_*` tables by hand.
+A Spring Boot starter for debugging and recovering Spring Batch jobs without running SQL against `BATCH_*` tables by hand.
 
 When a JVM crashes mid-job, Spring Batch leaves the execution in `STARTED` indefinitely and refuses to restart it. BatchHarbor tracks node heartbeats, flags executions whose owning JVM stopped reporting as `STUCK`, and lets an operator recover and resume the job from its last committed chunk.
 
@@ -79,13 +79,13 @@ For Flyway/Liquibase migrations, use the DDL scripts for [PostgreSQL](batchharbo
 
 Headless worker nodes (without Spring MVC) should also include the starter so they emit heartbeats and record node ownership.
 
-## Features
+## What it does
 
-- **Stuck-job detection:** each node sends a periodic heartbeat; executions owned by silent nodes show up as `STUCK` instead of `RUNNING`.
-- **Failure breakdown:** root cause, failed step (including collapsed partitions), read/write/skip counters, job parameters, and previous attempts on one view.
-- **Guarded actions:** server-side `ActionPolicy` checks eligibility, warns on non-idempotent risks (e.g. restarting an interrupted tasklet), and uses a DB unique lock + `Idempotency-Key` so concurrent clicks only start a job once.
-- **Audit log:** records every operator action with username, timestamp, optional reason, and outcome.
-- **Graceful shutdown:** optionally stops running jobs before the datasource closes (`batchharbor.shutdown.stop-jobs=true`) so deployments don't leave runs stuck in `STARTED`.
+- Detects stuck jobs via per-node heartbeats: executions owned by silent nodes show up as `STUCK` instead of `RUNNING`.
+- Puts the failure context on one screen: root cause, failed step (including collapsed partitions), read/write/skip counters, job parameters, and previous attempts.
+- Validates `stop`, `restart`, `recover`, and `abandon` server-side in `ActionPolicy`, warns on non-idempotent risks (such as restarting an interrupted tasklet), and guards against double clicks with a DB unique lock + `Idempotency-Key`.
+- Logs every operator action with username, timestamp, optional reason, and outcome.
+- Optionally stops running jobs before the datasource closes (`batchharbor.shutdown.stop-jobs=true`) so deploys don't leave runs stuck in `STARTED`.
 
 With 100,000 executions and 1,000,000 steps in the database, the list and run views render in ~35-45 ms ([benchmarks](docs/adr/0003-reading-metadata.md)).
 
@@ -105,23 +105,23 @@ flowchart LR
 
 BatchHarbor never writes to `BATCH_*` tables directly. All state transitions go through Spring Batch's `JobOperator`.
 
-Design notes, benchmarks, and test findings are documented in [docs/adr](docs/adr). A few Spring Batch 6.1.1 edge cases covered by tests:
+Design notes, benchmarks, and test findings live in [docs/adr](docs/adr). A few Spring Batch 6.1.1 edge cases covered by tests:
 
 - `JobOperator.recover` does not check whether the job is still running and can break an active execution.
 - Concurrent `restart` calls for the same execution can launch duplicate runs.
 - `JobOperator.stop` can cause `OptimisticLockingFailureException` against an active chunk step writing to the same row.
 
-## Comparison
+## Alternatives
 
 | | BatchHarbor | [Seldon](https://github.com/ibrahimbayramli/seldon) | [spring-batch-dashboard](https://github.com/making/spring-batch-dashboard) | Micrometer + Grafana |
 |---|---|---|---|---|
-| Focus | Spring Batch incidents & recovery | Scheduling (`@Scheduled`, Quartz, Batch) | Read-only history viewer | Metrics, alerting, long-term trends |
-| Deployment | Embedded starter | Embedded starter | Standalone app | External observability stack |
+| Focus | Incident debugging & recovery | Scheduling (`@Scheduled`, Quartz, Batch) | Read-only history viewer | Metrics, alerting, trends |
+| Deployment | Embedded starter | Embedded starter | Standalone app | External stack |
 | Launch job / pause schedule | No | Yes | No | No |
-| Restart, stop, recover | Yes | Not documented | No (read-only) | No |
-| Crashed-node (`STUCK`) detection | Yes | Not documented | Not documented | Alerting via custom rules |
+| Restart, stop, recover | Yes | - | No (read-only) | No |
+| Crashed-node (`STUCK`) detection | Yes | - | - | Via custom alert rules |
 
-Based on their READMEs as of December 2026. Use Micrometer + Prometheus/Grafana for alerting and long-term metric trends (it pairs well alongside BatchHarbor). Use Seldon if you need schedule management; use `spring-batch-dashboard` if you only need a standalone read-only viewer without modifying the host app. Spring Cloud Data Flow is no longer maintained as open source.
+BatchHarbor isn't a scheduler or a metrics stack. Pair it with Micrometer + Prometheus/Grafana for alerting and long-term trends. If you need schedule management, look at Seldon; if you only want a standalone read-only viewer without adding a dependency to your app, look at `spring-batch-dashboard`. (Spring Cloud Data Flow is no longer maintained as open source.)
 
 ## Monitoring
 

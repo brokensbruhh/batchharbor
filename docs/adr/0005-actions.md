@@ -34,11 +34,11 @@ On PostgreSQL, `CREATE TABLE IF NOT EXISTS` fails if another node creates the sa
 
 Browser E2E testing caught occasional `FAILED` runs after clicking Stop.
 
-**Root cause in Spring Batch 6.1.1:** `JobOperator.stop` updates `BATCH_JOB_EXECUTION` and, when the `Job` bean is present in the same JVM, also updates running rows in `BATCH_STEP_EXECUTION` outside a single transaction. If a chunk step commits concurrently, one of the two fails with `OptimisticLockingFailureException`, marking a healthy job `FAILED` or failing the operator's Stop request.
+In Spring Batch 6.1.1, `JobOperator.stop` updates `BATCH_JOB_EXECUTION` and, when the `Job` bean is present in the same JVM, also updates running rows in `BATCH_STEP_EXECUTION` outside a single transaction. If a chunk step commits concurrently, one of the two fails with `OptimisticLockingFailureException`, marking a healthy job `FAILED` or failing the operator's Stop request.
 
-**Fix:** `StopRequest` passes a shallow copy of `JobExecution` to `JobOperator.stop` dropping ordinary chunk steps (they already see the stop on chunk commit) and keeping only `StoppableTasklet` or steps overriding `StoppableStep.stop`. If Stop still hits a concurrency conflict after the execution is already `STOPPED`, the action is recorded as `SUCCEEDED`. Verified by `stopNeverBreaksAStepThatSavesItsProgress` (20 concurrent high-frequency chunk jobs across PostgreSQL, MySQL, and MariaDB).
+To avoid that, `StopRequest` passes a shallow copy of `JobExecution` to `JobOperator.stop` that drops ordinary chunk steps (they already see the stop on chunk commit) and keeps only `StoppableTasklet` or steps overriding `StoppableStep.stop`. If Stop still hits a concurrency conflict after the execution is already `STOPPED`, the action is recorded as `SUCCEEDED`. Verified by `stopNeverBreaksAStepThatSavesItsProgress` (20 concurrent high-frequency chunk jobs across PostgreSQL, MySQL, and MariaDB).
 
-**Consequence:** If a worker dies between Stop and chunk completion, the job is `STOPPED` while its step stays `STARTED`, which Spring Batch refuses to restart. `ActionPolicy` therefore permits `RECOVER` on a `STOPPED` execution when a step is still running and the node is dead.
+Because of this, if a worker dies between Stop and chunk completion, the job ends up `STOPPED` while its step stays `STARTED`, which Spring Batch refuses to restart. `ActionPolicy` therefore permits `RECOVER` on a `STOPPED` execution when a step is still running and the node is dead.
 
 ## Limitations
 

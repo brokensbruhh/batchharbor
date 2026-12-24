@@ -36,21 +36,22 @@
 - New optional PostgreSQL indexes in `docs/sql/indexes-postgresql.sql`: `(JOB_INSTANCE_ID, JOB_EXECUTION_ID)` and `(JOB_INSTANCE_ID, JOB_NAME)`.
 
 ### Security
-- Mask secrets via `SecretMasker` before persisting `BATCHHARBOR_EXECUTION_NODE.FAILURE_CAUSE` and `BATCHHARBOR_AUDIT.REASON`.
+- Failure causes and audit reasons are now masked before saving to the database.
 
 ### Fixed
 - A repeated click with the same `Idempotency-Key` could be rejected if the first one finished in between. It now returns the first result.
-- Normalize CRLF (`\r\n`) and split `\r` boundaries in the frontend SSE parser (`readEvents`).
-- Scope Windows-only `mariaDB4j-db-winx64` test dependency to a Windows-activated Maven profile.
-- Add `BATCHHARBOR_IX_AUDIT_NODE` index on `BATCHHARBOR_AUDIT` to speed up `NodeCleanup` queries.
+- Handle CRLF (`\r\n`) line endings properly in the frontend SSE parser.
+- Pull in `mariaDB4j-db-winx64` only on Windows builds.
+- Add the `BATCHHARBOR_IX_AUDIT_NODE` index on `BATCHHARBOR_AUDIT` so node cleanup does not scan the table.
 
 ### Documentation
-- Translate ADRs (`docs/adr/0001`-`0009`) to English and add UI screenshots to `README.md`.
+- Screenshots in `README.md`, architecture notes (`docs/adr/0001`-`0009`), `CONTRIBUTING.md`, and `SECURITY.md`.
 
 ## [0.1.0] - 2026-12-22
 
-### Added
-- `batchharbor-core`: read-only SQL repository for PostgreSQL and MySQL with cursor pagination, `ActionPolicy`, DB-locked idempotent action execution (`STOP`, `RESTART`, `RECOVER`, `ABANDON`), node heartbeats, stuck-execution detection, `GracefulStop`, `NodeCleanup`, and `SecretMasker`.
-- `batchharbor-spring-boot-starter`: Spring Boot 4.2 / Spring Batch 6.1 auto-configuration (worker and servlet web modes), `@BatchDataSource` support, isolated functional REST + SSE API, role-based access (`BATCHHARBOR_VIEWER` / `BATCHHARBOR_OPERATOR`), and strict-CSP static UI serving.
-- `batchharbor-ui`: embedded React + TypeScript console with timeline tape, needs-attention view, execution detail page with collapsed partitions and skipped-step attribution, confirmation dialogs, and action audit log.
-- `batchharbor-demo`: five incident scenarios with Docker Compose setups for PostgreSQL 17 and MySQL 8.4, multi-JVM tests, Playwright E2E suite, and 100k-execution benchmarks.
+Initial release:
+
+- `batchharbor-core`: read-only metadata queries for PostgreSQL and MySQL, node heartbeats and stuck-job detection, server-side `ActionPolicy`, DB-locked actions (`STOP`, `RESTART`, `RECOVER`, `ABANDON`), graceful shutdown, cleanup, and secret masking.
+- `batchharbor-spring-boot-starter`: Spring Boot 4.2 / Spring Batch 6.1 auto-configuration for web and headless worker nodes, `@BatchDataSource` support, isolated REST + SSE endpoints, and role checks (`BATCHHARBOR_VIEWER` / `BATCHHARBOR_OPERATOR`).
+- `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
+- `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.

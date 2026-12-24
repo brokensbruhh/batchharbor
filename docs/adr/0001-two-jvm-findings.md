@@ -52,6 +52,6 @@ Spring Batch creates new job executions inside a `SERIALIZABLE` transaction. Whe
 
 ## Partitioned steps and `@BatchDataSource`
 
-- **Partitions:** Cross-JVM `stop` halts active partitions at chunk boundaries; already-completed partitions are skipped on restart. After a worker crash, `recover` + `restart` completes all 240/240 rows without loss or duplication.
-- **Tasklet partitions:** Restarting repeats the partition from scratch and triggers a confirmation warning.
-- **Dedicated metadata database (`@BatchDataSource`):** `BATCHHARBOR_*` tables, reads, restarts, and audit logs use the batch datasource rather than the primary business datasource.
+- Cross-JVM `stop` halts active partitions at chunk boundaries, and already-completed partitions are skipped on restart. After a worker crash, `recover` + `restart` completes all 240/240 rows without loss or duplication.
+- Tasklet partitions repeat from scratch on restart and trigger a confirmation warning.
+- With a dedicated `@BatchDataSource`, `BATCHHARBOR_*` tables, reads, restarts, and audit logs use the batch datasource instead of the primary business datasource.
