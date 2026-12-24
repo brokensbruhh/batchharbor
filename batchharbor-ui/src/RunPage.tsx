@@ -43,15 +43,10 @@ export function runFingerprint(dashboard: Dashboard | null, id: number, instance
 }
 
 function hasUnseenAttempt(dashboard: Dashboard, instanceId: number, attempts: Execution[]): boolean {
-  const known = new Set(attempts.map((it) => it.id))
-  for (const list of [dashboard.jobs, dashboard.recent.items, dashboard.stuck]) {
-    for (const it of list) {
-      if (it.instanceId === instanceId && !known.has(it.id)) {
-        return true
-      }
-    }
-  }
-  return false
+  const newest = attempts[0]?.id ?? 0
+  return [dashboard.jobs, dashboard.recent.items, dashboard.stuck].some((list) =>
+    list.some((it) => it.instanceId === instanceId && it.id > newest),
+  )
 }
 
 export function RunPage({ id, live, now, denial }: RunPageProps) {
@@ -102,8 +97,7 @@ export function RunPage({ id, live, now, denial }: RunPageProps) {
   if (!data) {
     return <LoadError error={error} live={live} />
   }
-  const { execution, attempts } = data
-  const attempt = attempts.length - attempts.findIndex((it) => it.id === id)
+  const { execution, attempts, attempt, attemptCount } = data
   return (
     <>
       <section className="run-head">
@@ -113,9 +107,9 @@ export function RunPage({ id, live, now, denial }: RunPageProps) {
           </h2>
           <p>
             <StateLabel state={execution.state} />
-            {attempts.length > 1 && (
+            {attemptCount > 1 && (
               <span>
-                Attempt {attempt} of {attempts.length}
+                Attempt {attempt} of {attemptCount}
               </span>
             )}
             <Times execution={execution} now={now} />
@@ -127,7 +121,14 @@ export function RunPage({ id, live, now, denial }: RunPageProps) {
       <Silence execution={execution} now={now} />
       <Failure details={data} />
       <StepTable key={id} details={data} now={now} />
-      {attempts.length > 1 && <ExecutionTable caption="Attempts" executions={attempts} now={now} currentId={id} />}
+      {attemptCount > 1 && (
+        <ExecutionTable
+          caption={attemptCount > attempts.length ? `Attempts, last ${attempts.length} of ${attemptCount}` : 'Attempts'}
+          executions={attempts}
+          now={now}
+          currentId={id}
+        />
+      )}
       <Parameters details={data} />
       {log.data && log.data.items.length > 0 && <ActionTable caption="Actions" list={log.data} now={now} />}
     </>

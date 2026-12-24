@@ -1,8 +1,11 @@
 package io.github.brokensbruhh.batchharbor.action;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -13,6 +16,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
@@ -417,12 +421,12 @@ public class ActionService implements DisposableBean {
 		Job job = this.jobs.find(execution.summary().jobName());
 		ActionPolicy.JobPresence presence = (job == null) ? ActionPolicy.JobPresence.UNKNOWN_JOB
 				: job.isRestartable() ? ActionPolicy.JobPresence.RESTARTABLE : ActionPolicy.JobPresence.NOT_RESTARTABLE;
-		@Nullable List<String> tasklets = (execution.status() == BatchStatus.STOPPED) ? interruptedTasklets(id) : List.of();
 		boolean stepRunning = execution.steps()
 			.stream()
 			.anyMatch((step) -> BatchStatus.valueOf(step.status()).isRunning());
 		return new ActionPolicy.Facts(execution.status(), this.nodes.liveness(id, this.staleAfter),
-				this.nodes.isFinished(id), stepRunning, execution.attempts().get(0).id() == id, presence, tasklets);
+				this.nodes.isFinished(id), stepRunning, execution.attempts().get(0).id() == id, presence,
+				() -> interruptedTasklets(execution));
 	}
 
 	/**
@@ -430,28 +434,40 @@ public class ActionService implements DisposableBean {
 	 * Batch wrote down about the step, because a partition cannot be found in the job.
 	 * @return null if the steps cannot be read
 	 */
-	private @Nullable List<String> interruptedTasklets(long executionId) {
+	private @Nullable List<String> interruptedTasklets(ExecutionDetails execution) {
+		Map<String, List<ExecutionDetails.Step>> unfinished = execution.steps()
+			.stream()
+			.filter((step) -> step.startedAt() != null && !BatchStatus.COMPLETED.name().equals(step.status()))
+			.collect(Collectors.groupingBy((step) -> step.name().split(":", 2)[0], LinkedHashMap::new,
+					Collectors.toList()));
 		try {
-			JobExecution execution = this.jobRepository.getJobExecution(executionId);
-			return (execution == null) ? List.of()
-					: execution.getStepExecutions()
-						.stream()
-						.filter((step) -> step.getStatus() != BatchStatus.COMPLETED && isTasklet(step))
-						.map((step) -> step.getStepName().split(":", 2)[0])
-						.distinct()
-						.toList();
+			List<String> tasklets = new ArrayList<>();
+			unfinished.forEach((name, partitions) -> {
+				if (isTasklet(partitions)) {
+					tasklets.add(name);
+				}
+			});
+			return tasklets;
 		}
 		catch (RuntimeException ex) {
 			// For example, a class from the saved context is not on this node. The execution must
 			// still be visible, and the policy asks for confirmation.
-			logger.warn("BatchHarbor could not read the steps of job execution " + executionId, ex);
+			logger.warn("BatchHarbor could not read the steps of job execution " + execution.summary().id(), ex);
 			return null;
 		}
 	}
 
-	private static boolean isTasklet(StepExecution step) {
-		return TaskletStep.class.getName().equals(step.getExecutionContext().get(STEP_TYPE_KEY))
-				&& !CHUNK_TASKLET.equals(step.getExecutionContext().get(TASKLET_TYPE_KEY));
+	/** Partitions of a step are all of the same type, so the first one that knows it is enough. */
+	private boolean isTasklet(List<ExecutionDetails.Step> partitions) {
+		for (ExecutionDetails.Step partition : partitions) {
+			StepExecution step = this.jobRepository.getStepExecution(partition.id());
+			Object type = (step != null) ? step.getExecutionContext().get(STEP_TYPE_KEY) : null;
+			if (type != null) {
+				return TaskletStep.class.getName().equals(type)
+						&& !CHUNK_TASKLET.equals(step.getExecutionContext().get(TASKLET_TYPE_KEY));
+			}
+		}
+		return false;
 	}
 
 	private void fail(ActionRequest request, Throwable ex) {

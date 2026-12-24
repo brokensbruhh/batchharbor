@@ -113,6 +113,8 @@ function failedImport(change: Partial<Details> = {}): Details {
     ],
     doneEarlier: [],
     attempts: [execution(6)],
+    attempt: 1,
+    attemptCount: 1,
     allowedActions: [
       deny('STOP', 'It is not running'),
       allow('RESTART'),
@@ -153,6 +155,8 @@ beforeEach(() => {
       steps: [step('savePayments', { read: 8900, written: 8900 })],
       doneEarlier: [{ name: 'checkFile', executionId: 6 }],
       attempts: [second, execution(6)],
+      attempt: 2,
+      attemptCount: 2,
       allowedActions: [deny('STOP', 'It is not running'), deny('RESTART', 'It is completed')],
     }),
   }
@@ -246,6 +250,13 @@ it('restarts and opens the new attempt', async () => {
   expect(done.textContent).toContain('Not repeated, done in run 6')
   const attempts = within(screen.getByRole('table', { name: 'Attempts' }))
   expect(attempts.getAllByRole('link').map((it) => it.getAttribute('href'))).toEqual(['#/run/6'])
+})
+
+it('says that only the last attempts are in the list', async () => {
+  runs[6] = failedImport({ attempts: [execution(9), execution(8)], attempt: 3, attemptCount: 5 })
+  render(<App />)
+  expect(await screen.findByText('Attempt 3 of 5')).toBeTruthy()
+  expect(screen.getByRole('table', { name: 'Attempts, last 2 of 5' })).toBeTruthy()
 })
 
 it('waits for an action that takes long', async () => {
@@ -450,7 +461,7 @@ it('refetches a run when the live stream changes it or adds an attempt for its i
   expect(screen.getByText('Abandoned')).toBeTruthy()
 
   const retry = execution(9, { instanceId: 1, state: 'RUNNING', endedAt: null })
-  runs[6] = failedImport({ execution: abandoned, attempts: [retry, abandoned] })
+  runs[6] = failedImport({ execution: abandoned, attempts: [retry, abandoned], attemptCount: 2 })
   await act(async () => {
     pushDashboard(dashboardOf([retry, abandoned]))
   })

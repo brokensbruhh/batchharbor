@@ -78,12 +78,14 @@ final class ApiModel {
 	 * @param failureCause root cause, null if it is not known
 	 * @param exitMessage beginning of the stack trace, often without the root cause
 	 * @param doneEarlier steps completed by an earlier execution and not repeated by this one
-	 * @param attempts all executions of the same job instance, newest first
+	 * @param attempts the newest executions of the same job instance, newest first
+	 * @param attempt which attempt this execution is, starting from 1
+	 * @param attemptCount how many attempts there are, may be more than in the list
 	 * @param allowedActions every action, with the reason if it is not possible
 	 */
 	record Details(Execution execution, @Nullable String exitCode, @Nullable String failureCause,
 			@Nullable String exitMessage, List<Parameter> parameters, List<Step> steps,
-			List<ExecutionDetails.DoneStep> doneEarlier, List<Execution> attempts,
+			List<ExecutionDetails.DoneStep> doneEarlier, List<Execution> attempts, long attempt, long attemptCount,
 			List<ActionDecision> allowedActions) {
 
 		static Details of(ExecutionDetails it, SecretMasker masker, List<ActionDecision> allowedActions) {
@@ -96,7 +98,7 @@ final class ApiModel {
 					masker.maskText(it.exitMessage(), secrets),
 					it.parameters().stream().map((parameter) -> Parameter.of(parameter, masker, secrets)).toList(),
 					it.steps().stream().map((step) -> Step.of(step, masker, secrets)).toList(), it.doneEarlier(),
-					it.attempts().stream().map(Execution::of).toList(), allowedActions);
+					it.attempts().stream().map(Execution::of).toList(), it.attempt(), it.attemptCount(), allowedActions);
 		}
 
 	}

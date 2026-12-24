@@ -4,10 +4,13 @@
 
 ### Added
 - Spring Boot 4.0 and 4.1 are supported and tested. Version 0.2.0 works on them too.
+- The IDE now suggests `batchharbor.*` settings and explains them.
 
 ### Changed
 - Metrics and the health check no longer count a whole day of history to find stuck jobs.
 - In the health details the last heartbeat error is now called `heartbeatError`. Before, it could hide the message that the heartbeat is stale.
+- The page of a stopped job with many partitions opens faster. BatchHarbor used to load all of them just to find out if a restart is risky.
+- The run page lists the last 50 attempts. The total is still shown.
 
 ### Fixed
 - Live updates did not come back if the feed was stopped and started again.
