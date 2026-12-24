@@ -92,6 +92,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 				.containsExactlyInAnyOrderElementsOf(
 						expected.keySet().stream().filter((id) -> expected.get(id) == state).toList());
 		}
+		assertThat(this.queries.countStuck()).isEqualTo(2L);
 	}
 
 	private long withNode(String status, int heartbeatAgeSeconds, boolean finished) {
@@ -436,6 +437,18 @@ abstract class AbstractExecutionQueryRepositoryTests {
 			.containsEntry(ExecutionState.FAILED, 1L)
 			.containsEntry(ExecutionState.COMPLETED, 2L)
 			.containsEntry(ExecutionState.RUNNING, 0L);
+		assertThat(this.queries.countStuck()).isEqualTo(1L);
+	}
+
+	@Test
+	void onlyJobsOfSilentNodesAreStuck() {
+		assertThat(this.queries.countStuck()).isZero();
+		withNode("STARTED", 5, false);
+		withNode("STOPPED", 120, false);
+		this.batch.execution("job", "STARTED");
+		assertThat(this.queries.countStuck()).isZero();
+		withNode("STARTING", 120, false);
+		assertThat(this.queries.countStuck()).isEqualTo(1L);
 	}
 
 	/** Here because it needs the same tables with a prefix on both databases. */

@@ -87,7 +87,7 @@ Headless worker nodes (without Spring MVC) should also include the starter so th
 - Logs every operator action with username, timestamp, optional reason, and outcome.
 - Optionally stops running jobs before the datasource closes (`batchharbor.shutdown.stop-jobs=true`) so deploys don't leave runs stuck in `STARTED`.
 
-With 100,000 executions and 1,000,000 steps in the database, the list and run views render in ~35-45 ms ([benchmarks](docs/adr/0003-reading-metadata.md)).
+With 100,000 executions and 1,000,000 steps in the database (with the optional indexes), the list and run views render in ~35-45 ms ([benchmarks](docs/adr/0003-reading-metadata.md)).
 
 ## Architecture
 
@@ -105,7 +105,7 @@ flowchart LR
 
 BatchHarbor never writes to `BATCH_*` tables directly. All state transitions go through Spring Batch's `JobOperator`.
 
-Design notes, benchmarks, and test findings live in [docs/adr](docs/adr). A few Spring Batch 6.1.1 edge cases covered by tests:
+Design notes, benchmarks, and test findings live in [docs/adr](docs/adr). A few Spring Batch 6.x edge cases covered by tests:
 
 - `JobOperator.recover` does not check whether the job is still running and can break an active execution.
 - Concurrent `restart` calls for the same execution can launch duplicate runs.
@@ -125,7 +125,7 @@ BatchHarbor isn't a scheduler or a metrics stack. Pair it with Micrometer + Prom
 
 ## Monitoring
 
-With Micrometer on the classpath the starter registers these meters:
+With Micrometer on the classpath, the starter registers these meters:
 
 | Meter | Type | Description |
 |---|---|---|
@@ -133,7 +133,7 @@ With Micrometer on the classpath the starter registers these meters:
 | `batchharbor.nodes.alive` | gauge | Nodes with a fresh heartbeat |
 | `batchharbor.live.streams` | gauge | Open dashboard streams on this node |
 | `batchharbor.actions` | counter | Operator actions, tagged with `type` and `outcome` |
-| `batchharbor.actions.duration` | timer | Duration of these actions, same tags |
+| `batchharbor.actions.duration` | timer | Duration of operator actions, with the same tags |
 
 The first two gauges are read from the shared database, so every node reports the same value. Use `max`, not `sum`, in an alert:
 
@@ -141,12 +141,12 @@ The first two gauges are read from the shared database, so every node reports th
 max(batchharbor_executions_stuck) > 0
 ```
 
-With Spring Boot Actuator the `batchHarbor` health contributor reports `DOWN` if this node cannot send its heartbeat or read the database. Stuck executions appear in the details and do not change the status.
+With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` if this node cannot send its heartbeat or read the database. Stuck executions appear in the details and do not change the status.
 
 ## Security
 
 - Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.
-- Parameter values whose names match `password`, `secret`, `token`, `key`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). Audit `REASON` is masked by pattern (URL credentials, Bearer/JWT tokens, and `password=` / `secret=` / `token=` / `additional-keys` values). Masking won't catch everything, so don't put secrets in job parameters.
+- Parameter values whose names match `password`, `secret`, `token`, `key`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). Audit `REASON` is masked by pattern (URL credentials, Bearer/JWT tokens, and `password=` / `secret=` / `token=` / `additional-keys` values). Masking won't catch everything, so don't put secrets in job parameters or audit reasons.
 - Without Spring Security, anyone with network access to the app can view the console.
 - All UI assets and fonts are bundled in the JAR with a strict CSP (no external requests).
 
@@ -185,7 +185,7 @@ Open an issue or PR in [issues](https://github.com/brokensbruhh/batchharbor/issu
 ./mvnw verify
 ```
 
-Planned next: launching jobs with parameters, duration trends, failure webhooks, Spring Boot 3.5 / Batch 5.2 support.
+Planned next: launching jobs with parameters, duration trends, failure webhooks.
 
 ## License
 

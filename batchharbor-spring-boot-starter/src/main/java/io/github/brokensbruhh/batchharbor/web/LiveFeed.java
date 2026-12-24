@@ -205,12 +205,6 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 	}
 
 	Client connect(Connection connection) {
-		if (this.stopped) {
-			Client client = new Client(connection);
-			client.released.set(true);
-			client.close();
-			return client;
-		}
 		if (!tryReserveSlot()) {
 			if (this.stopped) {
 				Client client = new Client(connection);
@@ -288,7 +282,11 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 				}
 				catch (RejectedExecutionException ex) {
 					// Shutting down.
+					this.polling = false;
 				}
+			}
+			else {
+				this.polling = false;
 			}
 		}
 	}
@@ -530,6 +528,7 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 				if (this.closed) {
 					return;
 				}
+				this.next = null;
 				this.closing = true;
 				closeConnection = scheduleSendLocked();
 			}

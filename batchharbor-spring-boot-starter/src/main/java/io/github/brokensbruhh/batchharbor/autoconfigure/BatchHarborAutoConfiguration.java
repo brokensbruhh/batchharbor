@@ -93,6 +93,7 @@ public class BatchHarborAutoConfiguration {
 	}
 
 	@Bean
+	@ConditionalOnMissingBean
 	JobStarts batchHarborJobStarts() {
 		return new JobStarts();
 	}

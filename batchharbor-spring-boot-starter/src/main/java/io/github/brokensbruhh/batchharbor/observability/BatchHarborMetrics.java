@@ -11,7 +11,6 @@ import io.github.brokensbruhh.batchharbor.action.ActionService;
 import io.github.brokensbruhh.batchharbor.action.ActionType;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
-import io.github.brokensbruhh.batchharbor.query.ExecutionState;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -30,8 +29,6 @@ public class BatchHarborMetrics implements MeterBinder, ActionService.ActionList
 
 	private static final Duration CACHE_TTL = Duration.ofSeconds(5);
 
-	private static final Duration LOOKBACK = Duration.ofHours(24);
-
 	private final ExecutionQueryRepository queries;
 
 	private final NodeRepository nodes;
@@ -40,19 +37,23 @@ public class BatchHarborMetrics implements MeterBinder, ActionService.ActionList
 
 	private final Duration staleAfter;
 
-	private final Clock clock;
-
 	private final Set<MeterRegistry> registries = ConcurrentHashMap.newKeySet();
 
 	private volatile @Nullable Snapshot cached;
 
 	public BatchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes,
-			@Nullable IntSupplier openStreams, Duration staleAfter, Clock clock) {
+			@Nullable IntSupplier openStreams, Duration staleAfter) {
 		this.queries = queries;
 		this.nodes = nodes;
 		this.openStreams = openStreams;
 		this.staleAfter = staleAfter;
-		this.clock = clock;
+	}
+
+	/** The clock is not used any more. Left so that code written for 0.2.0 still works. */
+	@Deprecated(since = "0.2.1")
+	public BatchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes,
+			@Nullable IntSupplier openStreams, Duration staleAfter, Clock clock) {
+		this(queries, nodes, openStreams, staleAfter);
 	}
 
 	@Override
@@ -113,8 +114,7 @@ public class BatchHarborMetrics implements MeterBinder, ActionService.ActionList
 				return current.valid() ? current : null;
 			}
 			try {
-				long stuck = this.queries.countByState(this.clock.instant().minus(LOOKBACK))
-					.getOrDefault(ExecutionState.STUCK, 0L);
+				long stuck = this.queries.countStuck();
 				long alive = this.nodes.countLiveNodes(this.staleAfter);
 				Snapshot fresh = new Snapshot(stuck, alive, true, System.nanoTime());
 				this.cached = fresh;

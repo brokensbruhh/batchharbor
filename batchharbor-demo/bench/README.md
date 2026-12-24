@@ -17,4 +17,4 @@ docker compose down
 ```
 
 MySQL: add `-f compose.yaml -f compose.mysql.yaml` to `docker compose`, use the `-mysql.sql` files and
-`mysql -ubatchharbor -pbatchharbor batchharbor` instead of `psql …`.
+`mysql -ubatchharbor -pbatchharbor batchharbor` instead of `psql ...`.

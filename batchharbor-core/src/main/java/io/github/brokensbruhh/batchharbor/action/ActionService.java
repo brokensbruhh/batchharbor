@@ -133,13 +133,13 @@ public class ActionService implements DisposableBean {
 	 * @throws ActionRejectedException if the action is not possible now
 	 */
 	public ActionRecord execute(ActionRequest request) {
-		Optional<ActionRecord> previous = findPrevious(request);
-		if (previous.isPresent()) {
-			return previous.get();
-		}
 		long started = System.nanoTime();
 		String outcome = null;
 		try {
+			Optional<ActionRecord> previous = findPrevious(request);
+			if (previous.isPresent()) {
+				return previous.get();
+			}
 			ActionDecision decision;
 			try {
 				decision = check(request, load(request.executionId()));
@@ -179,8 +179,7 @@ public class ActionService implements DisposableBean {
 				throw ex;
 			}
 			ActionRecord record = this.audit.find(request.key()).orElseThrow();
-			ActionStatus status = record.status();
-			outcome = (status != null) ? status.name().toLowerCase(Locale.ROOT) : "unknown";
+			outcome = record.status().name().toLowerCase(Locale.ROOT);
 			return record;
 		}
 		catch (ConfirmationRequiredException ex) {
@@ -323,6 +322,9 @@ public class ActionService implements DisposableBean {
 		}
 		catch (RejectedExecutionException ex) {
 			this.jobStarts.forget(instanceId, started);
+			if (this.shuttingDown || this.executor.isShutdown()) {
+				throw new ActionRejectedException("This node is shutting down. Try again in a moment");
+			}
 			throw new ActionRejectedException("This node already runs " + this.poolSize
 					+ " restarted jobs, the limit is batchharbor.actions.pool-size");
 		}
