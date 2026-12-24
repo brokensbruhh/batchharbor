@@ -12,6 +12,8 @@ Date: 2026-12-22. Status: Accepted.
 - Steps named `step:partition` collapse into a single expandable row, sorting failed/stuck partitions ahead of completed ones and showing the failed partition name in the error header.
 - While a run detail page is open on an active job, the page polls `GET /api/executions/{id}` every 2 seconds rather than broadcasting step counters over the shared SSE feed.
 - Because Spring Batch overwrites `END_TIME` with the timestamp of `abandon`/`recover`, BatchHarbor prefers `FINISHED_AT` or the dead node's last heartbeat timestamp when computing execution duration.
+- Before a stopped job is restarted, BatchHarbor has to know which steps saved no position. Only Spring Batch can read that, and it loads every step with its own query. So the question is asked only when a restart is possible at all, and only about one partition of each unfinished step. On PostgreSQL a stopped run with 1,000 partitions went from 115 to 14 ms.
+- The page lists the last 50 attempts and shows the total. A scheduler that restarts a broken job every minute makes thousands of them. With 5,000 attempts the queries went from 48 to 7 ms.
 
 ## Limitations
 

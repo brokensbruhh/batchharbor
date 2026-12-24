@@ -1,0 +1,29 @@
+name: Something is broken
+description: The console shows something wrong, an action fails, or the app does not start
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead? A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I see it too?
+      description: The job, its state and what you clicked. If it only happens sometimes, say so.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: BatchHarbor 0.2.0, Spring Boot 4.2.1, Java 21, PostgreSQL 17
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Lines from the application log, if there are any. Remove passwords and customer data first.
+      render: text

@@ -17,11 +17,13 @@ import org.springframework.batch.core.BatchStatus;
  * root cause
  * @param doneEarlier steps that this execution does not repeat, because an earlier one completed
  * them. Steps that it has not reached yet are here too
- * @param attempts all executions of the same job instance, newest first
+ * @param attempts the newest executions of the same job instance, newest first
+ * @param attempt which attempt this execution is, starting from 1
+ * @param attemptCount how many attempts there are, may be more than in the list
  */
 public record ExecutionDetails(ExecutionSummary summary, BatchStatus status, @Nullable String exitCode,
 		@Nullable String failureCause, @Nullable String exitMessage, List<Parameter> parameters, List<Step> steps,
-		List<DoneStep> doneEarlier, List<ExecutionSummary> attempts) {
+		List<DoneStep> doneEarlier, List<ExecutionSummary> attempts, long attempt, long attemptCount) {
 
 	/**
 	 * A job parameter. Values are not masked here.

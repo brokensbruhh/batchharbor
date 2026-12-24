@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ActionPolicyTests {
 
 	private static Facts facts(BatchStatus status, NodeLiveness liveness, boolean finished) {
-		return new Facts(status, liveness, finished, false, true, JobPresence.RESTARTABLE, List.of());
+		return new Facts(status, liveness, finished, false, true, JobPresence.RESTARTABLE, List::of);
 	}
 
 	private static String outcome(ActionType type, Facts facts) {
@@ -74,7 +74,7 @@ class ActionPolicyTests {
 			""")
 	void recoversWhatEndedBeforeItsLastStep(BatchStatus status, NodeLiveness node, boolean latest, String restart,
 			String abandon, String recover) {
-		Facts facts = new Facts(status, node, false, true, latest, JobPresence.RESTARTABLE, List.of());
+		Facts facts = new Facts(status, node, false, true, latest, JobPresence.RESTARTABLE, List::of);
 		assertThat(outcome(ActionType.STOP, facts)).isEqualTo("deny");
 		assertThat(outcome(ActionType.RESTART, facts)).isEqualTo(restart);
 		assertThat(outcome(ActionType.ABANDON, facts)).isEqualTo(abandon);
@@ -83,7 +83,7 @@ class ActionPolicyTests {
 
 	@Test
 	void onlyTheLatestAttemptCanBeRestartedOrAbandoned() {
-		Facts old = new Facts(BatchStatus.FAILED, NodeLiveness.ALIVE, true, false, false, JobPresence.RESTARTABLE, List.of());
+		Facts old = new Facts(BatchStatus.FAILED, NodeLiveness.ALIVE, true, false, false, JobPresence.RESTARTABLE, List::of);
 		assertThat(outcome(ActionType.RESTART, old)).isEqualTo("deny");
 		assertThat(outcome(ActionType.ABANDON, old)).isEqualTo("deny");
 	}
@@ -91,7 +91,7 @@ class ActionPolicyTests {
 	@ParameterizedTest
 	@EnumSource(names = "RESTARTABLE", mode = EnumSource.Mode.EXCLUDE)
 	void doesNotRestartAJobThatCannotRunHere(JobPresence presence) {
-		Facts facts = new Facts(BatchStatus.FAILED, NodeLiveness.ALIVE, true, false, true, presence, List.of());
+		Facts facts = new Facts(BatchStatus.FAILED, NodeLiveness.ALIVE, true, false, true, presence, List::of);
 		assertThat(outcome(ActionType.RESTART, facts)).isEqualTo("deny");
 		assertThat(outcome(ActionType.ABANDON, facts)).isEqualTo("confirm");
 	}
@@ -99,13 +99,33 @@ class ActionPolicyTests {
 	@Test
 	void warnsThatAStoppedTaskletRepeatsItsWork() {
 		Facts stopped = new Facts(BatchStatus.STOPPED, NodeLiveness.ALIVE, true, false, true, JobPresence.RESTARTABLE,
-				List.of("callBankStep"));
+				() -> List.of("callBankStep"));
 		assertThat(ActionPolicy.decide(ActionType.RESTART, stopped).warning()).contains("callBankStep");
+	}
+
+	/** The open page asks again and again, and a job may have a thousand partitions. */
+	@ParameterizedTest
+	@CsvSource(textBlock = """
+			FAILED,  true,  RESTARTABLE,  false
+			STOPPED, false, RESTARTABLE,  false
+			STOPPED, true,  UNKNOWN_JOB,  false
+			STOPPED, true,  RESTARTABLE,  true
+			STARTED, true,  RESTARTABLE,  false
+			""")
+	void looksForTaskletsOnlyBeforeARestartThatIsPossible(BatchStatus status, boolean latest, JobPresence presence,
+			boolean stepRunning) {
+		Facts facts = new Facts(status, NodeLiveness.ALIVE, true, stepRunning, latest, presence, () -> {
+			throw new AssertionError("not needed");
+		});
+		for (ActionType type : ActionType.values()) {
+			assertThat(ActionPolicy.decide(type, facts)).isNotNull();
+		}
 	}
 
 	@Test
 	void asksForConfirmationWhenTheStepsCannotBeRead() {
-		Facts stopped = new Facts(BatchStatus.STOPPED, NodeLiveness.ALIVE, true, false, true, JobPresence.RESTARTABLE, null);
+		Facts stopped = new Facts(BatchStatus.STOPPED, NodeLiveness.ALIVE, true, false, true, JobPresence.RESTARTABLE,
+				() -> null);
 		assertThat(ActionPolicy.decide(ActionType.RESTART, stopped).warning()).contains("could not read its steps");
 	}
 

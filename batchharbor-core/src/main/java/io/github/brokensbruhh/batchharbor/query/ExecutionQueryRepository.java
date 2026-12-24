@@ -13,7 +13,6 @@ import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,6 +39,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ExecutionQueryRepository {
 
 	public static final int MAX_PAGE_SIZE = 200;
+
+	/** A job that a scheduler restarts every minute collects thousands of them. */
+	static final int MAX_ATTEMPTS = 50;
 
 	private static final int QUERY_TIMEOUT_SECONDS = 10;
 
@@ -171,14 +173,18 @@ public class ExecutionQueryRepository {
 			.query((rs, rowNum) -> {
 				ExecutionSummary summary = toSummary(rs);
 				return new ExecutionDetails(summary, BatchStatus.valueOf(rs.getString("STATUS")), rs.getString("EXIT_CODE"), rs.getString("FAILURE_CAUSE"),
-						emptyToNull(rs.getString("EXIT_MESSAGE")), List.of(), List.of(), List.of(), List.of());
+						emptyToNull(rs.getString("EXIT_MESSAGE")), List.of(), List.of(), List.of(), List.of(), 0, 0);
 			})
 			.optional()
 			.map((it) -> {
 				List<ExecutionDetails.Step> steps = findSteps(it.summary());
 				List<ExecutionSummary> attempts = findAttempts(it.summary().instanceId());
+				AttemptNumber number = attemptNumber(it.summary(), attempts);
+				List<ExecutionDetails.DoneStep> doneEarlier = (number.attempt() > 1)
+						? findStepsDoneEarlier(it.summary(), steps) : List.of();
 				return new ExecutionDetails(it.summary(), it.status(), it.exitCode(), it.failureCause(),
-						it.exitMessage(), findParameters(id), steps, findStepsDoneEarlier(id, attempts, steps), attempts);
+						it.exitMessage(), findParameters(id), steps, doneEarlier, attempts, number.attempt(),
+						number.total());
 			})
 			// It has been deleted between the queries.
 			.filter((it) -> !it.attempts().isEmpty());
@@ -271,37 +277,58 @@ public class ExecutionQueryRepository {
 
 	/** Id of the newest execution of the job instance, empty if its history has been deleted. */
 	public Optional<Long> findLatestAttempt(long instanceId) {
-		return findAttempts(instanceId).stream().map(ExecutionSummary::id).findFirst();
+		return this.jdbc
+			.sql("SELECT JOB_EXECUTION_ID FROM " + this.tables.jobExecution()
+					+ " WHERE JOB_INSTANCE_ID = :instanceId ORDER BY JOB_EXECUTION_ID DESC LIMIT 1")
+			.param("instanceId", instanceId)
+			.query(Long.class)
+			.optional();
 	}
 
 	private List<ExecutionSummary> findAttempts(long instanceId) {
 		return this.jdbc
-			.sql(this.selectSummary + " WHERE e.JOB_INSTANCE_ID = :instanceId ORDER BY e.JOB_EXECUTION_ID DESC")
+			.sql(this.selectSummary
+					+ " WHERE e.JOB_INSTANCE_ID = :instanceId ORDER BY e.JOB_EXECUTION_ID DESC LIMIT :limit")
 			.params(params())
 			.param("instanceId", instanceId)
+			.param("limit", MAX_ATTEMPTS)
 			.query((rs, rowNum) -> toSummary(rs))
 			.list();
 	}
 
-	private List<ExecutionDetails.DoneStep> findStepsDoneEarlier(long executionId, List<ExecutionSummary> attempts,
-			List<ExecutionDetails.Step> steps) {
-		List<Long> earlier = attempts.stream().map(ExecutionSummary::id).filter((it) -> it < executionId).toList();
-		if (earlier.isEmpty()) {
-			return List.of();
+	private AttemptNumber attemptNumber(ExecutionSummary execution, List<ExecutionSummary> attempts) {
+		if (attempts.size() < MAX_ATTEMPTS) {
+			long attempt = attempts.stream().filter((it) -> it.id() <= execution.id()).count();
+			return new AttemptNumber(attempt, attempts.size());
 		}
+		return this.jdbc
+			.sql("SELECT COUNT(CASE WHEN JOB_EXECUTION_ID <= :id THEN 1 END) AS ATTEMPT, COUNT(*) AS TOTAL FROM "
+					+ this.tables.jobExecution() + " WHERE JOB_INSTANCE_ID = :instanceId")
+			.param("id", execution.id())
+			.param("instanceId", execution.instanceId())
+			.query((rs, rowNum) -> new AttemptNumber(rs.getLong("ATTEMPT"), rs.getLong("TOTAL")))
+			.single();
+	}
+
+	private List<ExecutionDetails.DoneStep> findStepsDoneEarlier(ExecutionSummary execution,
+			List<ExecutionDetails.Step> steps) {
+		Set<String> repeated = steps.stream().map(ExecutionDetails.Step::name).collect(Collectors.toSet());
 		// Like Spring Batch, looks only at the last execution of every step.
-		Map<String, ExecutionDetails.@Nullable DoneStep> done = new LinkedHashMap<>();
-		this.jdbc
-			.sql("SELECT STEP_NAME, STATUS, JOB_EXECUTION_ID FROM " + this.tables.stepExecution()
-					+ " WHERE JOB_EXECUTION_ID IN (:earlier) ORDER BY STEP_EXECUTION_ID")
-			.param("earlier", earlier)
-			.query((rs) -> {
-				String name = rs.getString("STEP_NAME");
-				done.put(name, BatchStatus.COMPLETED.name().equals(rs.getString("STATUS"))
-						? new ExecutionDetails.DoneStep(name, rs.getLong("JOB_EXECUTION_ID")) : null);
-			});
-		steps.forEach((it) -> done.remove(it.name()));
-		return done.values().stream().filter(Objects::nonNull).toList();
+		return this.jdbc
+			.sql("SELECT s.STEP_NAME, s.JOB_EXECUTION_ID FROM " + this.tables.stepExecution()
+					+ " s JOIN (SELECT MIN(p.STEP_EXECUTION_ID) AS FIRST_ID, MAX(p.STEP_EXECUTION_ID) AS LAST_ID FROM "
+					+ this.tables.jobExecution() + " e JOIN " + this.tables.stepExecution()
+					+ " p ON p.JOB_EXECUTION_ID = e.JOB_EXECUTION_ID WHERE e.JOB_INSTANCE_ID = :instanceId "
+					+ "AND e.JOB_EXECUTION_ID < :id GROUP BY p.STEP_NAME) l ON l.LAST_ID = s.STEP_EXECUTION_ID "
+					+ "WHERE s.STATUS = 'COMPLETED' ORDER BY l.FIRST_ID")
+			.param("instanceId", execution.instanceId())
+			.param("id", execution.id())
+			.query((rs, rowNum) -> new ExecutionDetails.DoneStep(rs.getString("STEP_NAME"),
+					rs.getLong("JOB_EXECUTION_ID")))
+			.list()
+			.stream()
+			.filter((it) -> !repeated.contains(it.name()))
+			.toList();
 	}
 
 	/**
@@ -415,6 +442,9 @@ public class ExecutionQueryRepository {
 
 	private static @Nullable String emptyToNull(@Nullable String value) {
 		return (value == null || value.isEmpty()) ? null : value;
+	}
+
+	private record AttemptNumber(long attempt, long total) {
 	}
 
 	private record SnapshotState(Dashboard dashboard, Map<String, Long> latestIdsByJob, long watermarkId,

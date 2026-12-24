@@ -232,6 +232,8 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		ExecutionDetails details = this.queries.findExecution(second).orElseThrow();
 
 		assertThat(details.attempts()).extracting(ExecutionSummary::id).containsExactly(second, first);
+		assertThat(details.attempt()).isEqualTo(2);
+		assertThat(details.attemptCount()).isEqualTo(2);
 		assertThat(details.attempts()).extracting(ExecutionSummary::state).containsOnly(ExecutionState.FAILED);
 		assertThat(details.failureCause()).isEqualTo("root cause");
 		assertThat(details.exitMessage()).isNull();
@@ -267,6 +269,33 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		assertThat(this.queries.findExecution(third).orElseThrow().doneEarlier())
 			.as("report was repeated later and failed")
 			.containsExactly(new ExecutionDetails.DoneStep("check", first));
+	}
+
+	/** A scheduler may restart a broken job every minute for days. */
+	@Test
+	void showsOnlyTheNewestAttemptsButCountsAll() {
+		long instance = this.batch.instance("import");
+		long first = this.batch.execution(instance, "FAILED", START, START.plusMinutes(1));
+		this.batch.step(first, "check", "COMPLETED", START, START);
+		long second = this.batch.execution(instance, "FAILED", START, START.plusMinutes(1));
+		long latest = second;
+		for (int i = 0; i < ExecutionQueryRepository.MAX_ATTEMPTS; i++) {
+			latest = this.batch.execution(instance, "FAILED", START, START.plusMinutes(1));
+		}
+		long total = ExecutionQueryRepository.MAX_ATTEMPTS + 2;
+
+		ExecutionDetails newest = this.queries.findExecution(latest).orElseThrow();
+		assertThat(newest.attempts()).hasSize(ExecutionQueryRepository.MAX_ATTEMPTS);
+		assertThat(newest.attempts().get(0).id()).isEqualTo(latest);
+		assertThat(newest.attempt()).isEqualTo(total);
+		assertThat(newest.attemptCount()).isEqualTo(total);
+		assertThat(newest.doneEarlier()).as("the first attempt is not in the list, but its work counts")
+			.containsExactly(new ExecutionDetails.DoneStep("check", first));
+
+		ExecutionDetails old = this.queries.findExecution(second).orElseThrow();
+		assertThat(old.attempt()).isEqualTo(2);
+		assertThat(old.attemptCount()).isEqualTo(total);
+		assertThat(this.queries.findLatestAttempt(instance)).hasValue(latest);
 	}
 
 	@Test

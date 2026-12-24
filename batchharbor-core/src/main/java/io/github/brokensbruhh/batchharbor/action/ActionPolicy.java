@@ -2,6 +2,7 @@ package io.github.brokensbruhh.batchharbor.action;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
 import org.jspecify.annotations.Nullable;
@@ -25,11 +26,12 @@ final class ActionPolicy {
 	 * the step does the rest itself, unless its node dies before that
 	 * @param latestAttempt whether the job instance has no newer execution
 	 * @param jobPresence whether this application is able to run the job
-	 * @param interruptedTasklets steps that have no saved position and start from scratch, null if
-	 * that could not be found out
+	 * @param interruptedTasklets finds the steps that have no saved position and start from scratch,
+	 * gives null if it could not. Slow, so it is asked only when the answer matters
 	 */
 	record Facts(BatchStatus status, NodeLiveness liveness, boolean finished, boolean stepRunning,
-			boolean latestAttempt, JobPresence jobPresence, @Nullable List<String> interruptedTasklets) {
+			boolean latestAttempt, JobPresence jobPresence,
+			Supplier<@Nullable List<String>> interruptedTasklets) {
 
 		/** The node is alive and has not reported the end, so it may still be working. */
 		boolean mayStillRun() {
@@ -108,7 +110,7 @@ final class ActionPolicy {
 				warnings.add("It is not known whether the job has really stopped. "
 						+ "If it is still working, the same data will be processed twice.");
 			}
-			List<String> tasklets = facts.interruptedTasklets();
+			List<String> tasklets = facts.interruptedTasklets().get();
 			if (tasklets == null) {
 				warnings.add("BatchHarbor could not read its steps, see the application log. "
 						+ "A step that has no saved position will repeat all its work.");

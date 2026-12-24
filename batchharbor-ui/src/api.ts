@@ -88,8 +88,12 @@ export interface Details {
   steps: Step[]
   /** Steps that this execution does not repeat. */
   doneEarlier: { name: string; executionId: number }[]
-  /** All executions of the same job instance, newest first. */
+  /** The newest executions of the same job instance, newest first. */
   attempts: Execution[]
+  /** Which attempt this one is, starting from 1. */
+  attempt: number
+  /** May be more than there are in the list. */
+  attemptCount: number
   allowedActions: ActionDecision[]
 }
 
