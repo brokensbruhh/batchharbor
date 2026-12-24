@@ -5,14 +5,21 @@
 ### Added
 - Spring Boot 4.0 and 4.1 are supported and tested. Version 0.2.0 works on them too.
 
+### Changed
+- Metrics and the health check no longer count a whole day of history to find stuck jobs.
+- In the health details the last heartbeat error is now called `heartbeatError`. Before, it could hide the message that the heartbeat is stale.
+
+### Fixed
+- Live updates did not come back if the feed was stopped and started again.
+
 ## [0.2.0] - 2026-12-23
 
 ### Upgrading from 0.1.0
-- If you create the tables with Flyway or Liquibase, or use MySQL, add the new index on `BATCHHARBOR_AUDIT` yourself. With `batchharbor.schema.initialize=true` PostgreSQL gets it at startup.
+- If you create the tables with Flyway or Liquibase, or use MySQL, add the new index on `BATCHHARBOR_AUDIT` yourself. With `batchharbor.schema.initialize=true` PostgreSQL gets it at startup. `CONCURRENTLY` does not work inside a transaction, so in Liquibase set `runInTransaction="false"`.
 
   ```sql
   -- PostgreSQL
-  CREATE INDEX BATCHHARBOR_IX_AUDIT_NODE ON BATCHHARBOR_AUDIT (NODE_ID) WHERE ACTIVE_EXECUTION_ID IS NOT NULL;
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS BATCHHARBOR_IX_AUDIT_NODE ON BATCHHARBOR_AUDIT (NODE_ID) WHERE ACTIVE_EXECUTION_ID IS NOT NULL;
   -- MySQL
   CREATE INDEX BATCHHARBOR_IX_AUDIT_NODE ON BATCHHARBOR_AUDIT (NODE_ID, ACTIVE_EXECUTION_ID);
   ```
@@ -20,7 +27,7 @@
 - If you ran the optional `docs/sql/indexes-postgresql.sql`, drop one index and run the script again. The index has new columns under the same name.
 
   ```sql
-  DROP INDEX CONCURRENTLY BATCHHARBOR_IX_EXECUTION_INSTANCE;
+  DROP INDEX CONCURRENTLY IF EXISTS BATCHHARBOR_IX_EXECUTION_INSTANCE;
   ```
 
 ### Added
@@ -55,3 +62,7 @@ Initial release:
 - `batchharbor-spring-boot-starter`: Spring Boot 4.2 / Spring Batch 6.1 auto-configuration for web and headless worker nodes, `@BatchDataSource` support, isolated REST + SSE endpoints, and role checks (`BATCHHARBOR_VIEWER` / `BATCHHARBOR_OPERATOR`).
 - `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
 - `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.
+
+[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/brokensbruhh/batchharbor/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/brokensbruhh/batchharbor/releases/tag/v0.1.0

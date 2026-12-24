@@ -32,7 +32,8 @@ jobs:
       - name: The tag must be the version of the project
         run: test "v$(sh ./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout -N)" = "$GITHUB_REF_NAME"
       # The tests have passed on main already.
-      - run: sh ./mvnw -B -ntp -Prelease -DskipTests -Dgpg.skip verify
+      - run: sh ./mvnw -B -ntp -Prelease -DskipTests -Dgpg.skip=true verify
+        if: env.CENTRAL_USERNAME == ''
       # Uploads for a check. The last step is a click on https://central.sonatype.com/publishing
       - run: sh ./mvnw -B -ntp -Prelease -DskipTests deploy
         if: env.CENTRAL_USERNAME != ''

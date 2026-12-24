@@ -6,7 +6,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.function.IntSupplier;
 
@@ -25,7 +24,6 @@ import io.github.brokensbruhh.batchharbor.observability.BatchHarborHealthIndicat
 import io.github.brokensbruhh.batchharbor.observability.BatchHarborMetrics;
 import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
-import io.github.brokensbruhh.batchharbor.query.ExecutionState;
 import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
 import io.github.brokensbruhh.batchharbor.web.LiveFeed;
 import io.micrometer.core.instrument.Counter;
@@ -90,7 +88,7 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		JobOperator jobOperator = mock(JobOperator.class);
 		LiveFeed liveFeed = mock(LiveFeed.class);
 
-		given(queries.countByState(any())).willReturn(Map.of(ExecutionState.STUCK, 2L));
+		given(queries.countStuck()).willReturn(2L);
 		given(nodes.countLiveNodes(any())).willReturn(3L);
 		given(liveFeed.openStreams()).willReturn(4);
 
@@ -141,7 +139,7 @@ class BatchHarborObservabilityAutoConfigurationTests {
 				assertThat(streams.value()).isEqualTo(4.0);
 				// Second scrape within 5s uses the cached DB snapshot.
 				assertThat(stuck.value()).isEqualTo(2.0);
-				verify(queries, times(1)).countByState(any());
+				verify(queries, times(1)).countStuck();
 				verify(nodes, times(1)).countLiveNodes(any());
 
 				ActionService actions = context.getBean(ActionService.class);
@@ -168,11 +166,10 @@ class BatchHarborObservabilityAutoConfigurationTests {
 	void metricsReturnNaNWhenDatabaseFails() {
 		ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
 		NodeRepository nodes = mock(NodeRepository.class);
-		given(queries.countByState(any())).willThrow(new IllegalStateException("db down"));
+		given(queries.countStuck()).willThrow(new IllegalStateException("db down"));
 
 		SimpleMeterRegistry registry = new SimpleMeterRegistry();
-		BatchHarborMetrics metrics = new BatchHarborMetrics(queries, nodes, null, Duration.ofSeconds(60),
-				Clock.fixed(NOW, ZoneOffset.UTC));
+		BatchHarborMetrics metrics = new BatchHarborMetrics(queries, nodes, null, Duration.ofSeconds(60));
 		metrics.bindTo(registry);
 
 		assertThat(registry.find("batchharbor.executions.stuck").gauge().value()).isNaN();
@@ -189,7 +186,7 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		given(heartbeat.isRunning()).willReturn(true);
 		given(heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(10));
 		given(nodes.countLiveNodes(Duration.ofSeconds(60))).willReturn(2L);
-		given(queries.countByState(any())).willReturn(Map.of(ExecutionState.STUCK, 3L));
+		given(queries.countStuck()).willReturn(3L);
 
 		BatchHarborHealthIndicator indicator = new BatchHarborHealthIndicator(heartbeat, nodes, queries,
 				Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
@@ -210,20 +207,23 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		given(heartbeat.nodeId()).willReturn("node-1");
 		given(heartbeat.isRunning()).willReturn(true);
 		given(heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(120));
+		given(heartbeat.lastError()).willReturn("connection timeout");
 		given(nodes.countLiveNodes(Duration.ofSeconds(60))).willReturn(1L);
-		given(queries.countByState(any())).willReturn(Map.of(ExecutionState.STUCK, 0L));
+		given(queries.countStuck()).willReturn(0L);
 
 		BatchHarborHealthIndicator indicator = new BatchHarborHealthIndicator(heartbeat, nodes, queries,
 				Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
 		Health stale = indicator.health();
 		assertThat(stale.getStatus()).isEqualTo(Status.DOWN);
-		assertThat(stale.getDetails()).containsEntry("error", "Heartbeat is stale");
+		assertThat(stale.getDetails()).containsEntry("error", "Heartbeat is stale")
+			.containsEntry("heartbeatError", "connection timeout");
 
 		given(heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(5));
 		given(nodes.countLiveNodes(Duration.ofSeconds(60))).willThrow(new IllegalStateException("db down"));
 		Health dbDown = indicator.health();
 		assertThat(dbDown.getStatus()).isEqualTo(Status.DOWN);
-		assertThat(dbDown.getDetails()).containsKey("error");
+		assertThat(dbDown.getDetails()).containsKey("error")
+			.containsEntry("heartbeatError", "connection timeout");
 	}
 
 	@Test
@@ -255,6 +255,7 @@ class BatchHarborObservabilityAutoConfigurationTests {
 			.withUserConfiguration(HostConfiguration.class)
 			.run((context) -> assertThat(context).hasNotFailed()
 				.hasBean("batchHarborOpenStreams")
+				.hasSingleBean(IntSupplier.class)
 				.getBean("hostValue")
 				.isEqualTo(7));
 	}

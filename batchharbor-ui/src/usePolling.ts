@@ -68,7 +68,6 @@ export function usePolling<T>(
         }
       }
       if (!disposed && id === seq && !req.signal.aborted) {
-        clearTimeout(timer)
         timer = setTimeout(tick, pause)
       }
     }

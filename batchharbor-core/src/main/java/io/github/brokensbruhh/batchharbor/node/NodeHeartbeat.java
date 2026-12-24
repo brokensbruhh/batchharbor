@@ -31,7 +31,7 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	private final Duration interval;
 
-	private volatile ScheduledExecutorService scheduler;
+	private volatile @Nullable ScheduledExecutorService scheduler;
 
 	private volatile @Nullable Instant lastBeatAt;
 

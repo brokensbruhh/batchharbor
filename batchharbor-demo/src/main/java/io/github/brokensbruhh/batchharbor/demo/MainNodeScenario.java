@@ -113,7 +113,9 @@ class MainNodeScenario implements ApplicationRunner, ApplicationListener<Context
 			Thread.sleep(200);
 			running = this.jobRepository.findRunningJobExecutions("buildReports");
 		}
-		act(running.iterator().next(), ActionType.STOP, "To show what a stopped job looks like");
+		if (!running.isEmpty()) {
+			act(running.iterator().next(), ActionType.STOP, "To show what a stopped job looks like");
+		}
 		reports.join();
 	}
 

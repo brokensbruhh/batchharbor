@@ -55,6 +55,8 @@ public class ExecutionQueryRepository {
 
 	private final Clock clock;
 
+	private final String heartbeatAge;
+
 	private final String state;
 
 	private final String selectSummary;
@@ -77,11 +79,11 @@ public class ExecutionQueryRepository {
 		this.staleAfter = staleAfter;
 		this.clock = clock;
 		// An unknown node gives NULL here, which matches neither comparison.
-		String age = dialect.heartbeatAgeMillis();
-		this.state = "CASE WHEN e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND " + age
+		this.heartbeatAge = dialect.heartbeatAgeMillis();
+		this.state = "CASE WHEN e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND " + this.heartbeatAge
 				+ " > :staleAfter THEN 'STUCK' WHEN e.STATUS IN ('STARTING', 'STARTED') THEN 'RUNNING' "
-				+ "WHEN e.STATUS = 'STOPPING' OR (e.STATUS = 'STOPPED' AND x.FINISHED_AT IS NULL AND " + age
-				+ " <= :staleAfter) THEN 'STOPPING' ELSE e.STATUS END";
+				+ "WHEN e.STATUS = 'STOPPING' OR (e.STATUS = 'STOPPED' AND x.FINISHED_AT IS NULL AND "
+				+ this.heartbeatAge + " <= :staleAfter) THEN 'STOPPING' ELSE e.STATUS END";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
 		// would have to sort the whole history to return one page.
 		this.selectSummary = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID, e.JOB_INSTANCE_ID, i.JOB_NAME, "
@@ -193,6 +195,17 @@ public class ExecutionQueryRepository {
 			.params(params())
 			.query((rs, rowNum) -> toSummary(rs))
 			.list();
+	}
+
+	/** Only looks at unfinished executions, so it stays cheap on a long history. */
+	public long countStuck() {
+		return this.jdbc
+			.sql("SELECT COUNT(*)" + fromExecutions()
+					+ " WHERE e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND " + this.heartbeatAge
+					+ " > :staleAfter")
+			.params(params())
+			.query(Long.class)
+			.single();
 	}
 
 	/**

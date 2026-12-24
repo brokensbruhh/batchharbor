@@ -7,7 +7,6 @@ import java.time.Instant;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
-import io.github.brokensbruhh.batchharbor.query.ExecutionState;
 
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
@@ -17,8 +16,6 @@ import org.springframework.boot.health.contributor.HealthIndicator;
  * Stuck executions on other nodes are reported in details without marking this node down.
  */
 public class BatchHarborHealthIndicator implements HealthIndicator {
-
-	private static final Duration LOOKBACK = Duration.ofHours(24);
 
 	private final NodeHeartbeat heartbeat;
 
@@ -56,15 +53,14 @@ public class BatchHarborHealthIndicator implements HealthIndicator {
 				down.withDetail("lastHeartbeatAt", lastBeatAt.toString());
 			}
 			if (lastError != null) {
-				down.withDetail("lastError", lastError);
+				down.withDetail("heartbeatError", lastError);
 			}
 			return down.build();
 		}
 		Health.Builder builder = stale ? Health.down() : Health.up();
 		builder.withDetail("nodeId", this.heartbeat.nodeId()).withDetail("liveNodes", liveNodes);
 		try {
-			long stuckExecutions = this.queries.countByState(now.minus(LOOKBACK))
-				.getOrDefault(ExecutionState.STUCK, 0L);
+			long stuckExecutions = this.queries.countStuck();
 			builder.withDetail("stuckExecutions", stuckExecutions);
 		}
 		catch (RuntimeException ex) {
@@ -75,9 +71,9 @@ public class BatchHarborHealthIndicator implements HealthIndicator {
 			builder.withDetail("lastHeartbeatAt", lastBeatAt.toString());
 		}
 		if (lastError != null) {
-			builder.withDetail("error", lastError);
+			builder.withDetail("heartbeatError", lastError);
 		}
-		else if (stale) {
+		if (stale) {
 			builder.withDetail("error", "Heartbeat is stale");
 		}
 		return builder.build();

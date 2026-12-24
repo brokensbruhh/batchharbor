@@ -56,12 +56,12 @@ function hasUnseenAttempt(dashboard: Dashboard, instanceId: number, attempts: Ex
 
 export function RunPage({ id, live, now, denial }: RunPageProps) {
   const [changes, setChanges] = useState(0)
-  const [seen, setSeen] = useState<{ id: number; instanceId: number | null; fingerprint: string | null; count: number }>({
+  const [seen, setSeen] = useState<{ id: number; instanceId: number | null; fingerprint: string | null; count: number }>(() => ({
     id,
     instanceId: null,
-    fingerprint: null,
+    fingerprint: runFingerprint(live.dashboard, id, null),
     count: 0,
-  })
+  }))
   const version = seen.count + changes
   const { data, error } = usePolling(`run/${id}`, version, (signal) => get<Details>('executions/' + id, signal), pauseAfter)
   const log = usePolling(`run/${id}/log`, version, (signal) => get<ActionList>(`audit?size=50&execution=${id}`, signal))

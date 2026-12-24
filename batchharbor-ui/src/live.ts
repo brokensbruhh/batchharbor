@@ -100,6 +100,9 @@ function stopsOn(error: unknown, signal: AbortSignal, onError: (error: Error) =>
 }
 
 async function readStream(signal: AbortSignal, onUpdate: (update: Update) => void) {
+  if (signal.aborted) {
+    return
+  }
   const abort = new AbortController()
   const stop = () => abort.abort()
   let silence = setTimeout(stop, FIRST_MESSAGE_MS)
@@ -121,6 +124,9 @@ async function readStream(signal: AbortSignal, onUpdate: (update: Update) => voi
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.resolve()
+  }
   return new Promise((resolve) => {
     const timer = setTimeout(done, ms)
     function done() {

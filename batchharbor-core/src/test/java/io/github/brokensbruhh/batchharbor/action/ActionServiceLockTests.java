@@ -98,7 +98,8 @@ class ActionServiceLockTests {
 	void aStopThatIsHalfDoneIsDone() throws Exception {
 		given(this.operator.stop(any(JobExecution.class))).willAnswer((call) -> {
 			given(this.execution.status()).willReturn(BatchStatus.STOPPED);
-			given(this.audit.find("key")).willReturn(Optional.of(mock(ActionRecord.class)));
+			given(this.audit.find("key")).willReturn(Optional.of(new ActionRecord(1, "key", 1, ActionType.STOP,
+					ActionStatus.SUCCEEDED, "anna", null, null, null, null, null, null, null)));
 			throw new OptimisticLockingFailureException("wrong version");
 		});
 
