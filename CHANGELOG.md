@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-25
+
 ### Added
 - Spring Boot 4.0 and 4.1 are supported and tested. Version 0.2.0 works on them too.
 - The IDE now suggests `batchharbor.*` settings and explains them.
@@ -66,6 +68,7 @@ Initial release:
 - `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
 - `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.
 
-[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brokensbruhh/batchharbor/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/brokensbruhh/batchharbor/releases/tag/v0.1.0
