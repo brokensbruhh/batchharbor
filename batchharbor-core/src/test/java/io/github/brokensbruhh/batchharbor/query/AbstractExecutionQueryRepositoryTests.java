@@ -480,6 +480,24 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		assertThat(this.queries.countStuck()).isEqualTo(1L);
 	}
 
+	@Test
+	void lastStepUpdateIgnoresFailedSteps() {
+		long id = this.batch.execution("job", "STARTED");
+		assertThat(this.queries.findLastStepUpdate(id)).isEmpty();
+		this.batch.step(id, "load", "COMPLETED", START, START);
+		assertThat(this.queries.findLastStepUpdate(id)).isEmpty();
+		this.batch.step(id, "send:p1", "STARTED", START, null);
+		this.batch.step(id, "send:p2", "FAILED", START, START);
+		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
+		jdbc.update("UPDATE ACME_BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'load'", START);
+		jdbc.update("UPDATE ACME_BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'send:p1'",
+				START.plusMinutes(1));
+		jdbc.update("UPDATE ACME_BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'send:p2'",
+				START.plusMinutes(2));
+
+		assertThat(this.queries.findLastStepUpdate(id)).hasValue(START.plusMinutes(1).atZone(ZONE).toInstant());
+	}
+
 	/** Here because it needs the same tables with a prefix on both databases. */
 	@Test
 	void cleanupDeletesOnlyWhatNobodyCanSee() {

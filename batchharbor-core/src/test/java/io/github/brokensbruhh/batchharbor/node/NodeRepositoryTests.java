@@ -145,6 +145,21 @@ class NodeRepositoryTests {
 		assertThat(this.repository.findFailureCause(3L)).hasValue("IllegalStateException: input=[ab]");
 	}
 
+	/** The Spring Batch tables may be created anew, and their ids start from 1 again. */
+	@Test
+	void newExecutionReplacesAnOldOneWithTheSameId() {
+		this.repository.heartbeat("old-node", "app-1");
+		this.repository.heartbeat("new-node", "app-2");
+		this.repository.bind(4L, "old-node");
+		this.repository.markFinished(4L, "old cause");
+
+		this.repository.bind(4L, "new-node");
+
+		assertThat(this.repository.findNodeId(4L)).hasValue("new-node");
+		assertThat(this.repository.isFinished(4L)).isFalse();
+		assertThat(this.repository.findFailureCause(4L)).isEmpty();
+	}
+
 	private static void runAndFail(NodeRepository nodes, long id, String message) {
 		JobExecution execution = new JobExecution(id, new JobInstance(id, "job"), new JobParameters());
 		NodeTrackingListener listener = new NodeTrackingListener(nodes, new NodeHeartbeat(nodes, Duration.ofSeconds(30)),

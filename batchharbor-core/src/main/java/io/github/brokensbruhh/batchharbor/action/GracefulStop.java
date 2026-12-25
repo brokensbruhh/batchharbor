@@ -51,6 +51,7 @@ public class GracefulStop implements SmartLifecycle {
 
 	@Override
 	public void start() {
+		this.actions.acceptRestarts();
 		this.running = true;
 	}
 

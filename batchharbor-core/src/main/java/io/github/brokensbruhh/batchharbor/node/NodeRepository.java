@@ -58,9 +58,19 @@ public class NodeRepository {
 		return (rows != null) ? rows : 0;
 	}
 
+	/**
+	 * Records the node of a new execution. Replaces the old row if the id is used again, for
+	 * example after the Spring Batch tables have been created anew.
+	 */
 	public void bind(long jobExecutionId, String nodeId) {
-		update("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID) VALUES (?, ?)", jobExecutionId,
-				nodeId);
+		try {
+			update("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID) VALUES (?, ?)", jobExecutionId,
+					nodeId);
+		}
+		catch (DuplicateKeyException ex) {
+			update("UPDATE BATCHHARBOR_EXECUTION_NODE SET NODE_ID = ?, FINISHED_AT = NULL, FAILURE_CAUSE = NULL "
+					+ "WHERE JOB_EXECUTION_ID = ?", nodeId, jobExecutionId);
+		}
 	}
 
 	public void markFinished(long jobExecutionId, @Nullable String failureCause) {

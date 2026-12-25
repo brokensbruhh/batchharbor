@@ -1,6 +1,7 @@
 package io.github.brokensbruhh.batchharbor.demo;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -20,6 +21,7 @@ import io.github.brokensbruhh.batchharbor.action.ActionStatus;
 import io.github.brokensbruhh.batchharbor.action.ActionType;
 import io.github.brokensbruhh.batchharbor.action.AuditRepository;
 import io.github.brokensbruhh.batchharbor.action.ConfirmationRequiredException;
+import io.github.brokensbruhh.batchharbor.action.GracefulStop;
 import io.github.brokensbruhh.batchharbor.action.ExecutionNotFoundException;
 import io.github.brokensbruhh.batchharbor.action.JobLookup;
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
@@ -363,6 +365,43 @@ abstract class AbstractActionTests {
 		}
 	}
 
+	/** The node that split the step is dead, but its worker on another machine is not. */
+	@Test
+	void recoverNeedsConfirmationWhileARemoteWorkerSavesItsStep() throws Exception {
+		long id = failedExecution();
+		pretendItsNodeDied(id);
+		this.jdbc.update("UPDATE BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE JOB_EXECUTION_ID = ?",
+				LocalDateTime.now(), id);
+
+		assertThatExceptionOfType(ConfirmationRequiredException.class)
+			.isThrownBy(() -> this.actions.execute(request(UUID.randomUUID().toString(), id, ActionType.RECOVER, null)))
+			.withMessageContaining("remote worker");
+		assertThat(status(id)).isEqualTo(BatchStatus.STARTED);
+
+		assertThat(this.actions.execute(request(UUID.randomUUID().toString(), id, ActionType.RECOVER, "probe")).status())
+			.isEqualTo(ActionStatus.SUCCEEDED);
+	}
+
+	@Test
+	void restartsJobsAfterTheContextIsStoppedAndStartedAgain() throws Exception {
+		long failed = failedExecution();
+		ActionService node = node(this.jobOperator, 1);
+		GracefulStop gracefulStop = new GracefulStop(node, this.jobStarts, false, Duration.ofSeconds(1));
+		try {
+			gracefulStop.stop();
+			assertThatExceptionOfType(ActionRejectedException.class).isThrownBy(() -> node.execute(restart(failed)))
+				.withMessageContaining("shutting down");
+
+			gracefulStop.start();
+
+			assertThat(node.execute(restart(failed)).status()).isEqualTo(ActionStatus.SUCCEEDED);
+			awaitEndOfLatest(failed);
+		}
+		finally {
+			node.destroy();
+		}
+	}
+
 	@Test
 	void unknownExecution() {
 		assertThatExceptionOfType(ExecutionNotFoundException.class)
@@ -400,8 +439,8 @@ abstract class AbstractActionTests {
 		this.jdbc.update("UPDATE BATCHHARBOR_EXECUTION_NODE SET NODE_ID = ?, FINISHED_AT = NULL WHERE JOB_EXECUTION_ID = ?",
 				node, id);
 		for (String table : List.of("BATCH_JOB_EXECUTION", "BATCH_STEP_EXECUTION")) {
-			this.jdbc.update("UPDATE " + table + " SET STATUS = 'STARTED', END_TIME = NULL WHERE JOB_EXECUTION_ID = ?",
-					id);
+			this.jdbc.update("UPDATE " + table + " SET STATUS = 'STARTED', END_TIME = NULL, "
+					+ "LAST_UPDATED = LAST_UPDATED - INTERVAL '3600' SECOND WHERE JOB_EXECUTION_ID = ?", id);
 		}
 	}
 

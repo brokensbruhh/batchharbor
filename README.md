@@ -155,6 +155,7 @@ With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` i
 - Restart requires the `Job` bean to be present in the same application.
 - Standard `Tasklet` steps cannot be interrupted mid-execution; they stop once their method returns.
 - A node is considered dead after `batchharbor.heartbeat.stale-after` (default `60s`). If a node stalls longer than that (e.g. long GC pause or network partition) and resumes, recovering and restarting its job can duplicate work.
+- With remote partitioning or remote chunking, only the node that started the job has a heartbeat. If it dies, the job is `STUCK` even if remote workers are still busy. Recover asks for confirmation if a step was saved after the node died, but a worker that has not saved anything since then is not noticed.
 - When all pooled connections are in use, the heartbeat waits for the pool and then opens one short-lived connection. This works with HikariCP, and only if `heartbeat.interval` plus the pool's `connection-timeout` is less than `heartbeat.stale-after` (the defaults are 10, 30 and 60 seconds). With other pools, keep a connection free: a `Tasklet` holds one until it returns.
 - Does not launch new job instances or manage cron schedules.
 

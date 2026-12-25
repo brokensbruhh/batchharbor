@@ -23,7 +23,9 @@ import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.job.JobInstance;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.partition.PartitionStep;
 import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.batch.core.step.ListableStepLocator;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.tasklet.TaskletStep;
 
@@ -35,6 +37,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.withSettings;
 
 /**
  * Reading one step from Spring Batch takes several queries, so a stopped job with many
@@ -46,6 +49,8 @@ class InterruptedTaskletsTests {
 
 	private final JobRepository jobRepository = mock(JobRepository.class);
 
+	private final Job job = mock(Job.class, withSettings().extraInterfaces(ListableStepLocator.class));
+
 	private ActionService service;
 
 	@BeforeEach
@@ -53,9 +58,8 @@ class InterruptedTaskletsTests {
 		NodeRepository nodes = mock(NodeRepository.class);
 		given(nodes.liveness(anyLong(), any())).willReturn(NodeLiveness.ALIVE);
 		given(nodes.isFinished(1)).willReturn(true);
-		Job job = mock(Job.class);
-		given(job.isRestartable()).willReturn(true);
-		this.service = new ActionService(this.jobRepository, mock(JobOperator.class), (name) -> job,
+		given(this.job.isRestartable()).willReturn(true);
+		this.service = new ActionService(this.jobRepository, mock(JobOperator.class), (name) -> this.job,
 				mock(ExecutionQueryRepository.class), nodes, mock(AuditRepository.class), new JobStarts(), "node",
 				Duration.ofSeconds(60), 1);
 	}
@@ -80,6 +84,25 @@ class InterruptedTaskletsTests {
 
 		assertThat(restartWarning(List.of(step(1, "callBank:p1", "STOPPED"), step(2, "callBank:p2", "STOPPED"))))
 			.contains("callBank.");
+	}
+
+	@Test
+	void partitionedStepMayHaveTheSameNameAsItsPartitions() {
+		saved(1, PartitionStep.class.getName());
+		saved(2, TASKLET);
+
+		assertThat(restartWarning(List.of(step(1, "callBank", "STOPPED"), step(2, "callBank:p1", "STOPPED"))))
+			.contains("callBank.");
+	}
+
+	@Test
+	void stepsWithAColonInTheNameAreNotPartitions() {
+		given(((ListableStepLocator) this.job).getStepNames()).willReturn(List.of("bank:load", "bank:call"));
+		saved(1, "org.springframework.batch.core.step.item.ChunkOrientedStep");
+		saved(2, TASKLET);
+
+		assertThat(restartWarning(List.of(step(1, "bank:load", "STOPPED"), step(2, "bank:call", "STOPPED"))))
+			.contains("bank:call.");
 	}
 
 	@Test

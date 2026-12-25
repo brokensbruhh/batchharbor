@@ -2,6 +2,7 @@ package io.github.brokensbruhh.batchharbor.action;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -12,6 +13,8 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +27,7 @@ import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
+import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
@@ -33,6 +37,7 @@ import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.batch.core.step.ListableStepLocator;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.tasklet.TaskletStep;
 import org.springframework.beans.factory.DisposableBean;
@@ -60,6 +65,8 @@ public class ActionService implements DisposableBean {
 
 	private static final Duration START_TIMEOUT = Duration.ofSeconds(10);
 
+	private static final Duration JOURNAL_RETRY = Duration.ofSeconds(2);
+
 	private final JobRepository jobRepository;
 
 	private final JobOperator jobOperator;
@@ -81,6 +88,9 @@ public class ActionService implements DisposableBean {
 	private final int poolSize;
 
 	private final ExecutorService executor;
+
+	/** Writes the results that could not be written at once. */
+	private final ScheduledExecutorService journal;
 
 	private final ActionListener listener;
 
@@ -120,6 +130,11 @@ public class ActionService implements DisposableBean {
 		// Without a queue: a restart that waits for hours would surprise the operator.
 		this.executor = new ThreadPoolExecutor(0, poolSize, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
 				(task) -> new Thread(task, "batchharbor-restart"));
+		this.journal = new ScheduledThreadPoolExecutor(1, (task) -> {
+			Thread thread = new Thread(task, "batchharbor-journal");
+			thread.setDaemon(true);
+			return thread;
+		}, new ThreadPoolExecutor.DiscardPolicy());
 	}
 
 	/**
@@ -165,7 +180,7 @@ public class ActionService implements DisposableBean {
 			}
 			catch (ConfirmationRequiredException ex) {
 				// The risk appeared after the first check. Nothing is done yet, the user may still agree.
-				persist(() -> this.audit.cancel(request.key()));
+				cancel(request.key());
 				outcome = "confirmation_required";
 				throw ex;
 			}
@@ -426,7 +441,18 @@ public class ActionService implements DisposableBean {
 			.anyMatch((step) -> BatchStatus.valueOf(step.status()).isRunning());
 		return new ActionPolicy.Facts(execution.status(), this.nodes.liveness(id, this.staleAfter),
 				this.nodes.isFinished(id), stepRunning, execution.attempts().get(0).id() == id, presence,
-				() -> interruptedTasklets(execution));
+				() -> interruptedTasklets(execution, job), () -> savedAfterDeath(execution.summary()));
+	}
+
+	/**
+	 * The node itself may save a step after its last heartbeat, but not much later: the interval is
+	 * at most half of {@code staleAfter}.
+	 */
+	private boolean savedAfterDeath(ExecutionSummary execution) {
+		ExecutionSummary.Node node = execution.node();
+		return node != null && this.queries.findLastStepUpdate(execution.id())
+			.filter((it) -> it.isAfter(node.lastHeartbeatAt().plus(this.staleAfter.dividedBy(2))))
+			.isPresent();
 	}
 
 	/**
@@ -434,17 +460,18 @@ public class ActionService implements DisposableBean {
 	 * Batch wrote down about the step, because a partition cannot be found in the job.
 	 * @return null if the steps cannot be read
 	 */
-	private @Nullable List<String> interruptedTasklets(ExecutionDetails execution) {
-		Map<String, List<ExecutionDetails.Step>> unfinished = execution.steps()
-			.stream()
-			.filter((step) -> step.startedAt() != null && !BatchStatus.COMPLETED.name().equals(step.status()))
-			.collect(Collectors.groupingBy((step) -> step.name().split(":", 2)[0], LinkedHashMap::new,
-					Collectors.toList()));
+	private @Nullable List<String> interruptedTasklets(ExecutionDetails execution, @Nullable Job job) {
 		try {
+			Collection<String> jobSteps = (job instanceof ListableStepLocator steps) ? steps.getStepNames() : List.of();
+			Map<StepGroup, List<ExecutionDetails.Step>> unfinished = execution.steps()
+				.stream()
+				.filter((step) -> step.startedAt() != null && !BatchStatus.COMPLETED.name().equals(step.status()))
+				.collect(Collectors.groupingBy((step) -> StepGroup.of(step.name(), jobSteps), LinkedHashMap::new,
+						Collectors.toList()));
 			List<String> tasklets = new ArrayList<>();
-			unfinished.forEach((name, partitions) -> {
-				if (isTasklet(partitions)) {
-					tasklets.add(name);
+			unfinished.forEach((group, steps) -> {
+				if (isTasklet(steps)) {
+					tasklets.add(group.name());
 				}
 			});
 			return tasklets;
@@ -457,10 +484,10 @@ public class ActionService implements DisposableBean {
 		}
 	}
 
-	/** Partitions of a step are all of the same type, so the first one that knows it is enough. */
-	private boolean isTasklet(List<ExecutionDetails.Step> partitions) {
-		for (ExecutionDetails.Step partition : partitions) {
-			StepExecution step = this.jobRepository.getStepExecution(partition.id());
+	/** All steps of a group have the same type, so the first saved type is used. */
+	private boolean isTasklet(List<ExecutionDetails.Step> group) {
+		for (ExecutionDetails.Step member : group) {
+			StepExecution step = this.jobRepository.getStepExecution(member.id());
 			Object type = (step != null) ? step.getExecutionContext().get(STEP_TYPE_KEY) : null;
 			if (type != null) {
 				return TaskletStep.class.getName().equals(type)
@@ -479,8 +506,38 @@ public class ActionService implements DisposableBean {
 				null);
 	}
 
+	/** Does not throw: until the result is recorded, nobody can do anything with the execution. */
 	private void finish(String key, ActionStatus status, @Nullable String message, @Nullable Long newExecutionId) {
-		persist(() -> this.audit.finish(key, status, message, newExecutionId));
+		Runnable update = () -> this.audit.finish(key, status, message, newExecutionId);
+		try {
+			persist(update);
+		}
+		catch (RuntimeException ex) {
+			logger.warn("BatchHarbor could not record that action " + key + " is " + status + ", it will try again", ex);
+			finishLater(update);
+		}
+	}
+
+	private void finishLater(Runnable update) {
+		this.journal.schedule(() -> {
+			try {
+				update.run();
+			}
+			catch (RuntimeException | Error ex) {
+				logger.debug("BatchHarbor still could not record the result of an action", ex);
+				finishLater(update);
+			}
+		}, JOURNAL_RETRY.toMillis(), TimeUnit.MILLISECONDS);
+	}
+
+	private void cancel(String key) {
+		try {
+			persist(() -> this.audit.cancel(key));
+		}
+		catch (RuntimeException ex) {
+			// The key cannot be used again, but the execution must not stay locked.
+			finish(key, ActionStatus.REJECTED, "The action needs a confirmation. Try again", null);
+		}
 	}
 
 	/** Retries audit writes so a transient DB error does not leave the execution locked. */
@@ -514,9 +571,29 @@ public class ActionService implements DisposableBean {
 		this.shuttingDown = true;
 	}
 
+	/** The same context may be started again after a stop. */
+	void acceptRestarts() {
+		this.shuttingDown = false;
+	}
+
 	@Override
 	public void destroy() {
 		this.executor.shutdown();
+		this.journal.shutdownNow();
+	}
+
+	/**
+	 * Partitions of one step, or a single step.
+	 */
+	private record StepGroup(String name, boolean partitions) {
+
+		/** Partitions are named {@code step:partition}, but other steps may have a colon in the name too. */
+		static StepGroup of(String stepName, Collection<String> jobSteps) {
+			int colon = stepName.indexOf(':');
+			return (colon < 0 || jobSteps.contains(stepName)) ? new StepGroup(stepName, false)
+					: new StepGroup(stepName.substring(0, colon), true);
+		}
+
 	}
 
 	/** Callback notified after a fresh action attempt finishes. */
