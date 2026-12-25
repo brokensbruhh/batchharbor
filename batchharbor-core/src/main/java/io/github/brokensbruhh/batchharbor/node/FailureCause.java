@@ -35,7 +35,8 @@ final class FailureCause {
 		if (causes.isEmpty()) {
 			return null;
 		}
-		String masked = masker.maskText(causes, sensitiveValues(jobExecution.getJobParameters(), masker));
+		// PostgreSQL does not accept NUL in text columns.
+		String masked = masker.maskText(causes.replace("\0", ""), sensitiveValues(jobExecution.getJobParameters(), masker));
 		if (masked == null) {
 			return null;
 		}

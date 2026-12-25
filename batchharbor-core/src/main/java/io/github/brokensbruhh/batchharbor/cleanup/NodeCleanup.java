@@ -116,8 +116,8 @@ public class NodeCleanup implements SmartLifecycle {
 		try {
 			clean();
 		}
-		catch (RuntimeException ex) {
-			// An exception would cancel the schedule.
+		catch (Throwable ex) {
+			// Any uncaught throwable, including an Error, cancels the scheduled task.
 			logger.warn("BatchHarbor could not delete old nodes: " + ex.getMessage());
 		}
 	}

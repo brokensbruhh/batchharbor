@@ -5,9 +5,11 @@ import java.util.List;
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.jspecify.annotations.Nullable;
 
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.listener.JobExecutionListener;
+import org.springframework.dao.DataAccessException;
 
 /**
  * Records which node runs a job execution and when that node finished it. A failure here is
@@ -56,7 +58,7 @@ public class NodeTrackingListener implements JobExecutionListener {
 	@Override
 	public void afterJob(JobExecution jobExecution) {
 		try {
-			this.repository.markFinished(jobExecution.getId(), FailureCause.of(jobExecution, this.masker));
+			markFinished(jobExecution.getId(), FailureCause.of(jobExecution, this.masker));
 		}
 		catch (RuntimeException ex) {
 			logger.warn("BatchHarbor could not record the end of job execution " + jobExecution.getId() + ": "
@@ -64,6 +66,21 @@ public class NodeTrackingListener implements JobExecutionListener {
 		}
 		finally {
 			this.jobStarts.ended(jobExecution.getId());
+		}
+	}
+
+	/** The cause may contain characters that the database encoding cannot store. */
+	private void markFinished(long jobExecutionId, @Nullable String failureCause) {
+		try {
+			this.repository.markFinished(jobExecutionId, failureCause);
+		}
+		catch (DataAccessException ex) {
+			if (failureCause == null) {
+				throw ex;
+			}
+			logger.warn("BatchHarbor could not record the failure cause of job execution " + jobExecutionId + ": "
+					+ ex.getMessage());
+			this.repository.markFinished(jobExecutionId, null);
 		}
 	}
 
