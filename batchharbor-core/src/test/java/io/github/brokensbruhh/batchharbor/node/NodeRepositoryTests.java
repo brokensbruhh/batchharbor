@@ -2,9 +2,11 @@ package io.github.brokensbruhh.batchharbor.node;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 
 import javax.sql.DataSource;
 
+import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -12,15 +14,23 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
+import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.JobInstance;
+import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.willDoNothing;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class NodeRepositoryTests {
@@ -89,6 +99,60 @@ class NodeRepositoryTests {
 		finally {
 			failing.stop();
 		}
+	}
+
+	@Test
+	void heartbeatContinuesAfterAnError() {
+		NodeRepository repository = mock(NodeRepository.class);
+		willDoNothing().willThrow(new OutOfMemoryError("Java heap space"))
+			.willDoNothing()
+			.given(repository)
+			.heartbeat(anyString(), anyString());
+		NodeHeartbeat heartbeat = new NodeHeartbeat(repository, Duration.ofMillis(20));
+		try {
+			heartbeat.start();
+			await().atMost(Duration.ofSeconds(5))
+				.untilAsserted(() -> verify(repository, atLeast(4)).heartbeat(anyString(), anyString()));
+			assertThat(heartbeat.lastError()).isNull();
+		}
+		finally {
+			heartbeat.stop();
+		}
+	}
+
+	@Test
+	void recordsTheEndWhenTheDatabaseRejectsTheFailureCause() {
+		this.jdbc.execute("CREATE DATABASE latin ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0");
+		DataSource latin = this.postgres.getDatabase("postgres", "latin");
+		DatabasePopulatorUtils.execute(
+				new ResourceDatabasePopulator(new ClassPathResource(DatabaseDialect.POSTGRESQL.schemaLocation())), latin);
+		NodeRepository nodes = new NodeRepository(latin, DatabaseDialect.POSTGRESQL);
+
+		runAndFail(nodes, 1L, "\u0444\u0430\u0439\u043b \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d");
+		runAndFail(nodes, 2L, "file not found");
+
+		assertThat(nodes.isFinished(1L)).isTrue();
+		assertThat(nodes.findFailureCause(1L)).isEmpty();
+		assertThat(nodes.isFinished(2L)).isTrue();
+		assertThat(nodes.findFailureCause(2L)).hasValue("IllegalStateException: file not found");
+	}
+
+	@Test
+	void recordsAFailureCauseWithNulCharacters() {
+		runAndFail(this.repository, 3L, "input=[a\u0000b\u0000]");
+
+		assertThat(this.repository.isFinished(3L)).isTrue();
+		assertThat(this.repository.findFailureCause(3L)).hasValue("IllegalStateException: input=[ab]");
+	}
+
+	private static void runAndFail(NodeRepository nodes, long id, String message) {
+		JobExecution execution = new JobExecution(id, new JobInstance(id, "job"), new JobParameters());
+		NodeTrackingListener listener = new NodeTrackingListener(nodes, new NodeHeartbeat(nodes, Duration.ofSeconds(30)),
+				new JobStarts(), new SecretMasker(List.of()));
+		listener.beforeJob(execution);
+		execution.setStatus(BatchStatus.FAILED);
+		execution.addFailureException(new IllegalStateException(message));
+		listener.afterJob(execution);
 	}
 
 }

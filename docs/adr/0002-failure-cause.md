@@ -14,4 +14,5 @@ Spring Batch truncates `EXIT_MESSAGE` to the first 2,500 characters of the stack
 
 - Root failure causes are available only for executions run with BatchHarbor attached. Older runs fall back to `EXIT_MESSAGE`.
 - After a hard JVM crash, `afterJob` does not run, so `FAILURE_CAUSE` remains null.
+- NUL characters are removed. If the database still rejects the text, `FAILURE_CAUSE` remains null and only `FINISHED_AT` is recorded.
 - Exception messages can still contain sensitive data not matched by `SecretMasker`; masking runs both before saving to the DB and when building API responses.

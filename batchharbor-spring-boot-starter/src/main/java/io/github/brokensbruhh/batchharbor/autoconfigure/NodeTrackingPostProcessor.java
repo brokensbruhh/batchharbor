@@ -10,6 +10,7 @@ import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.listener.JobExecutionListener;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.core.Ordered;
 
 /**
  * Adds {@link NodeTrackingListener} to every job bean. The listener is looked up when a job
@@ -28,23 +29,37 @@ class NodeTrackingPostProcessor implements BeanPostProcessor {
 	@Override
 	public Object postProcessAfterInitialization(Object bean, String beanName) {
 		if (bean instanceof AbstractJob job) {
-			job.registerJobExecutionListener(new JobExecutionListener() {
-				@Override
-				public void beforeJob(JobExecution jobExecution) {
-					NodeTrackingPostProcessor.this.listener.ifAvailable((it) -> it.beforeJob(jobExecution));
-				}
-
-				@Override
-				public void afterJob(JobExecution jobExecution) {
-					NodeTrackingPostProcessor.this.listener.ifAvailable((it) -> it.afterJob(jobExecution));
-				}
-			});
+			job.registerJobExecutionListener(new OrderedListener(this.listener));
 		}
 		else if (bean instanceof Job) {
 			logger.warn("BatchHarbor cannot track the node of job '" + beanName + "': " + bean.getClass().getName()
 					+ " does not extend AbstractJob");
 		}
 		return bean;
+	}
+
+	/**
+	 * Highest precedence: called first in beforeJob and last in afterJob, because Spring Batch
+	 * calls afterJob in reverse order.
+	 */
+	private record OrderedListener(ObjectProvider<NodeTrackingListener> listener)
+			implements JobExecutionListener, Ordered {
+
+		@Override
+		public void beforeJob(JobExecution jobExecution) {
+			this.listener.ifAvailable((it) -> it.beforeJob(jobExecution));
+		}
+
+		@Override
+		public void afterJob(JobExecution jobExecution) {
+			this.listener.ifAvailable((it) -> it.afterJob(jobExecution));
+		}
+
+		@Override
+		public int getOrder() {
+			return HIGHEST_PRECEDENCE;
+		}
+
 	}
 
 }

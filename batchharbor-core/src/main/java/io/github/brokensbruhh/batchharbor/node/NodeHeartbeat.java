@@ -75,10 +75,10 @@ public class NodeHeartbeat implements SmartLifecycle {
 			this.lastBeatAt = Instant.now();
 			this.lastError = null;
 		}
-		catch (RuntimeException ex) {
+		catch (Throwable ex) {
 			String message = ex.getMessage();
 			this.lastError = (message != null && !message.isBlank()) ? message : ex.getClass().getSimpleName();
-			// Monitoring must never break the application, and an exception would cancel the schedule.
+			// Any uncaught throwable, including an Error, cancels the scheduled task.
 			logger.warn("BatchHarbor heartbeat failed: " + this.lastError);
 		}
 	}
