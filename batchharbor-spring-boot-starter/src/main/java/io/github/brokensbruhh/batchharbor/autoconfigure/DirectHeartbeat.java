@@ -1,0 +1,89 @@
+package io.github.brokensbruhh.batchharbor.autoconfigure;
+
+import java.time.Duration;
+
+import javax.sql.DataSource;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariConfigMXBean;
+import com.zaxxer.hikari.HikariDataSource;
+import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.jspecify.annotations.Nullable;
+
+import org.springframework.boot.jdbc.DataSourceUnwrapper;
+
+/**
+ * Sends a heartbeat when all connections of a HikariCP pool are in use. Opens one connection
+ * with the current settings of the pool and closes it after the update.
+ */
+final class DirectHeartbeat implements NodeHeartbeat.Fallback {
+
+	private static final Log logger = LogFactory.getLog(DirectHeartbeat.class);
+
+	private final DataSource dataSource;
+
+	private final DatabaseDialect dialect;
+
+	DirectHeartbeat(DataSource dataSource, DatabaseDialect dialect) {
+		this.dataSource = dataSource;
+		this.dialect = dialect;
+	}
+
+	@Override
+	public boolean heartbeat(String nodeId, String hostName) {
+		HikariDataSource pool = pool();
+		if (pool == null) {
+			return false;
+		}
+		try (HikariDataSource direct = new HikariDataSource(singleConnection(pool))) {
+			new NodeRepository(direct, this.dialect).heartbeat(nodeId, hostName);
+		}
+		return true;
+	}
+
+	/** The heartbeat is late by the time spent waiting for the pool. */
+	void checkTimeouts(Duration interval, Duration staleAfter) {
+		HikariDataSource pool = pool();
+		if (pool == null) {
+			return;
+		}
+		Duration timeout = Duration.ofMillis(pool.getConnectionTimeout());
+		if (interval.plus(timeout).compareTo(staleAfter) >= 0) {
+			logger.warn("With all connections in use this node may look dead to other nodes: "
+					+ "batchharbor.heartbeat.interval (" + interval + ") plus the connection timeout of the pool ("
+					+ timeout + ") must be less than batchharbor.heartbeat.stale-after (" + staleAfter + ")");
+		}
+	}
+
+	private @Nullable HikariDataSource pool() {
+		return DataSourceUnwrapper.unwrap(this.dataSource, HikariConfigMXBean.class, HikariDataSource.class);
+	}
+
+	private static HikariConfig singleConnection(HikariDataSource pool) {
+		HikariConfig config = new HikariConfig();
+		pool.copyStateTo(config);
+		// A subclass may issue short-lived passwords.
+		config.setCredentials(pool.getCredentials());
+		config.setPoolName("batchharbor-heartbeat");
+		config.setMaximumPoolSize(1);
+		config.setMinimumIdle(0);
+		config.setInitializationFailTimeout(1);
+		config.setLeakDetectionThreshold(0);
+		config.setRegisterMbeans(false);
+		config.setHealthCheckRegistry(null);
+		// HikariCP allows only one of the two and rejects a setter call while the other is set.
+		if (config.getMetricRegistry() != null) {
+			config.setMetricRegistry(null);
+		}
+		else {
+			config.setMetricsTrackerFactory(null);
+		}
+		// connectionTimeout stays: HikariCP passes it to DriverManager, which is global.
+		return config;
+	}
+
+}

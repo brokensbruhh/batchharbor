@@ -33,6 +33,7 @@ import org.springframework.boot.batch.jdbc.autoconfigure.BatchJdbcAutoConfigurat
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
+import org.springframework.util.ClassUtils;
 
 /**
  * Node tracking and job operations. Deliberately does not require a web application: jobs
@@ -75,8 +76,15 @@ public class BatchHarborAutoConfiguration {
 
 	@Bean
 	@ConditionalOnMissingBean
-	NodeHeartbeat batchHarborNodeHeartbeat(NodeRepository repository, BatchHarborProperties properties) {
-		return new NodeHeartbeat(repository, properties.heartbeat().interval());
+	NodeHeartbeat batchHarborNodeHeartbeat(NodeRepository repository, DataSource dataSource, DatabaseDialect dialect,
+			@BatchDataSource ObjectProvider<DataSource> batchDataSource, BatchHarborProperties properties) {
+		BatchHarborProperties.Heartbeat settings = properties.heartbeat();
+		if (!ClassUtils.isPresent("com.zaxxer.hikari.HikariDataSource", getClass().getClassLoader())) {
+			return new NodeHeartbeat(repository, settings.interval());
+		}
+		DirectHeartbeat fallback = new DirectHeartbeat(batchDataSource.getIfAvailable(() -> dataSource), dialect);
+		fallback.checkTimeouts(settings.interval(), settings.staleAfter());
+		return new NodeHeartbeat(repository, settings.interval(), fallback);
 	}
 
 	@Bean
