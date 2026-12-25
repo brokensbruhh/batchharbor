@@ -4,6 +4,7 @@
 
 ### Fixed
 - The heartbeat no longer stops for good after a JVM error such as `OutOfMemoryError`.
+- A node with all its database connections in use no longer looks dead. If the HikariCP pool gives no connection, the heartbeat opens its own for one update.
 - The end of a job is recorded even if the database cannot store the text of its error.
 - The end of a job is recorded after all `afterJob` listeners of the application. Until then a restart asks for confirmation.
 - The node and the failure cause are recorded when another `beforeJob` listener throws an exception.

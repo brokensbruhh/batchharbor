@@ -14,6 +14,7 @@ import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.context.SmartLifecycle;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 /**
  * Tells other nodes that this JVM is alive. Starts before anything else in the context and
@@ -31,6 +32,8 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	private final Duration interval;
 
+	private final @Nullable Fallback fallback;
+
 	private volatile @Nullable ScheduledExecutorService scheduler;
 
 	private volatile @Nullable Instant lastBeatAt;
@@ -38,8 +41,16 @@ public class NodeHeartbeat implements SmartLifecycle {
 	private volatile @Nullable String lastError;
 
 	public NodeHeartbeat(NodeRepository repository, Duration interval) {
+		this(repository, interval, null);
+	}
+
+	/**
+	 * @param fallback used when the repository cannot get a connection
+	 */
+	public NodeHeartbeat(NodeRepository repository, Duration interval, @Nullable Fallback fallback) {
 		this.repository = repository;
 		this.interval = interval;
+		this.fallback = fallback;
 	}
 
 	public String nodeId() {
@@ -71,7 +82,7 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	private void beat() {
 		try {
-			this.repository.heartbeat(this.nodeId, this.hostName);
+			send();
 			this.lastBeatAt = Instant.now();
 			this.lastError = null;
 		}
@@ -80,6 +91,21 @@ public class NodeHeartbeat implements SmartLifecycle {
 			this.lastError = (message != null && !message.isBlank()) ? message : ex.getClass().getSimpleName();
 			// Any uncaught throwable, including an Error, cancels the scheduled task.
 			logger.warn("BatchHarbor heartbeat failed: " + this.lastError);
+		}
+	}
+
+	private void send() {
+		try {
+			this.repository.heartbeat(this.nodeId, this.hostName);
+		}
+		catch (CannotCreateTransactionException ex) {
+			// stop() interrupts a thread that waits for a connection.
+			if (this.fallback == null || Thread.currentThread().isInterrupted()
+					|| !this.fallback.heartbeat(this.nodeId, this.hostName)) {
+				throw ex;
+			}
+			logger.warn("BatchHarbor got no connection from the pool and sent the heartbeat over a direct one: "
+					+ ex.getMostSpecificCause().getMessage());
 		}
 	}
 
@@ -108,6 +134,15 @@ public class NodeHeartbeat implements SmartLifecycle {
 		catch (UnknownHostException ex) {
 			return "unknown";
 		}
+	}
+
+	/** Sends a heartbeat without the connection pool of the application. */
+	@FunctionalInterface
+	public interface Fallback {
+
+		/** Returns false if there is no other way to connect. */
+		boolean heartbeat(String nodeId, String hostName);
+
 	}
 
 }
