@@ -3,6 +3,7 @@ package io.github.brokensbruhh.batchharbor.action;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
 import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
@@ -23,6 +24,7 @@ import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 
@@ -33,9 +35,11 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -44,6 +48,8 @@ class ActionServiceLockTests {
 	private final AuditRepository audit = mock(AuditRepository.class);
 
 	private final JobOperator operator = mock(JobOperator.class);
+
+	private final NodeRepository nodes = mock(NodeRepository.class);
 
 	private final ActionRequest stop = new ActionRequest("key", 1, ActionType.STOP, "anna", null, null);
 
@@ -61,13 +67,12 @@ class ActionServiceLockTests {
 		given(this.execution.attempts()).willReturn(List.of(summary));
 		ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
 		given(queries.findExecution(1)).willReturn(Optional.of(this.execution));
-		NodeRepository nodes = mock(NodeRepository.class);
-		given(nodes.liveness(1, Duration.ofSeconds(60))).willReturn(NodeLiveness.ALIVE);
+		given(this.nodes.liveness(1, Duration.ofSeconds(60))).willReturn(NodeLiveness.ALIVE);
 		JobRepository jobRepository = mock(JobRepository.class);
 		given(jobRepository.getJobExecution(1)).willReturn(new JobExecution(1, new JobInstance(1, "job"), new JobParameters()));
 		Job job = mock(Job.class);
 		given(job.isRestartable()).willReturn(true);
-		this.service = new ActionService(jobRepository, this.operator, (name) -> job, queries, nodes, this.audit,
+		this.service = new ActionService(jobRepository, this.operator, (name) -> job, queries, this.nodes, this.audit,
 				new JobStarts(), "node", Duration.ofSeconds(60), 1);
 	}
 
@@ -130,6 +135,39 @@ class ActionServiceLockTests {
 
 		assertThat(this.service.execute(this.stop)).isSameAs(earlier);
 		verifyNoInteractions(this.operator);
+	}
+
+	/** Otherwise the execution stays locked until this node is restarted. */
+	@Test
+	void recordsTheResultWhenTheDatabaseIsBack() throws Exception {
+		AtomicInteger calls = new AtomicInteger();
+		willAnswer((call) -> {
+			if (calls.incrementAndGet() <= 11) {
+				throw new DataAccessResourceFailureException("connection refused");
+			}
+			return null;
+		}).given(this.audit).finish(any(), any(), any(), any());
+		given(this.audit.find("key")).willReturn(Optional.empty(), Optional.of(new ActionRecord(1, "key", 1,
+				ActionType.STOP, ActionStatus.IN_PROGRESS, "anna", null, null, null, null, null, null, null)));
+
+		assertThat(this.service.execute(this.stop).status()).isEqualTo(ActionStatus.IN_PROGRESS);
+
+		verify(this.audit, timeout(10_000).times(12)).finish("key", ActionStatus.SUCCEEDED, null, null);
+		verify(this.operator).stop(any(JobExecution.class));
+		this.service.destroy();
+	}
+
+	/** The risk appears under the lock, and at the same moment the journal cannot be changed. */
+	@Test
+	void unlocksTheExecutionIfTheActionCannotBeCancelled() {
+		given(this.execution.status()).willReturn(BatchStatus.FAILED);
+		given(this.nodes.isFinished(1)).willReturn(true, false);
+		willThrow(DataAccessResourceFailureException.class).given(this.audit).cancel("key");
+
+		assertThatExceptionOfType(ConfirmationRequiredException.class)
+			.isThrownBy(() -> this.service.execute(new ActionRequest("key", 1, ActionType.RESTART, "anna", null, null)));
+
+		verify(this.audit).finish(eq("key"), eq(ActionStatus.REJECTED), contains("Try again"), isNull());
 	}
 
 }

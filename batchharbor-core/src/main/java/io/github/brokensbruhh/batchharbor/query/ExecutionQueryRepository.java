@@ -275,6 +275,18 @@ public class ExecutionQueryRepository {
 			.list();
 	}
 
+	/**
+	 * When a step of the execution was last saved. Failed steps do not count: recover saves them too.
+	 */
+	public Optional<Instant> findLastStepUpdate(long executionId) {
+		return this.jdbc
+			.sql("SELECT MAX(LAST_UPDATED) AS LAST_UPDATED FROM " + this.tables.stepExecution()
+					+ " WHERE JOB_EXECUTION_ID = :id AND STATUS IN ('STARTING', 'STARTED', 'STOPPING', 'COMPLETED')")
+			.param("id", executionId)
+			.query((rs, rowNum) -> Optional.ofNullable(toInstant(rs, "LAST_UPDATED", this.batchTimeZone)))
+			.single();
+	}
+
 	/** Id of the newest execution of the job instance, empty if its history has been deleted. */
 	public Optional<Long> findLatestAttempt(long instanceId) {
 		return this.jdbc

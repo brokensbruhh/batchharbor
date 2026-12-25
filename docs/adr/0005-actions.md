@@ -19,6 +19,8 @@ Execution sequence:
 5. Run the `JobOperator` call, record the outcome, and clear `ACTIVE_EXECUTION_ID`.
 
 - If the node holding an `IN_PROGRESS` lock has an overdue heartbeat (`NodeLiveness.DEAD`), the next caller marks that lock `FAILED` and proceeds.
+- If the result cannot be recorded after 10 attempts, the node tries again every 2 seconds until it is recorded or the node shuts down. The caller gets the action as `IN_PROGRESS`.
+- `RECOVER` on a dead node requires confirmation if `BATCH_STEP_EXECUTION.LAST_UPDATED` is later than the last heartbeat by more than half of `stale-after`. A node that has died could not save a step that late, because `heartbeat.interval` is at most half of `stale-after`. Failed steps are ignored, since `JobOperator.recover` updates them too.
 - `JobOperator.restart` typically blocks until job completion, so restarts execute on a dedicated thread pool (`batchharbor.actions.pool-size`, no queue) and return as soon as `NodeTrackingListener.beforeJob` reports the new execution ID.
 - Actions default to disabled and require both `batchharbor.actions.enabled=true` and Spring Security with `BATCHHARBOR_OPERATOR` (checked via Servlet API).
 - If a risk appears between step 2 and step 4, the `IN_PROGRESS` row is deleted (`cancel()`) so the operator can confirm with the same `Idempotency-Key`.

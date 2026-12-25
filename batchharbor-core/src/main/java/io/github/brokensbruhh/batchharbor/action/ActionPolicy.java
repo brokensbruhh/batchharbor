@@ -2,6 +2,7 @@ package io.github.brokensbruhh.batchharbor.action;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
@@ -28,10 +29,12 @@ final class ActionPolicy {
 	 * @param jobPresence whether this application is able to run the job
 	 * @param interruptedTasklets finds the steps that have no saved position and start from scratch,
 	 * gives null if it could not. Slow, so it is asked only when the answer matters
+	 * @param savedAfterDeath tells whether a step was saved after the last heartbeat of the node, as
+	 * remote workers do. Asked only when the node is dead
 	 */
 	record Facts(BatchStatus status, NodeLiveness liveness, boolean finished, boolean stepRunning,
 			boolean latestAttempt, JobPresence jobPresence,
-			Supplier<@Nullable List<String>> interruptedTasklets) {
+			Supplier<@Nullable List<String>> interruptedTasklets, BooleanSupplier savedAfterDeath) {
 
 		/** The node is alive and has not reported the end, so it may still be working. */
 		boolean mayStillRun() {
@@ -141,7 +144,10 @@ final class ActionPolicy {
 			return ActionDecision.deny(ActionType.RECOVER, "It is not running");
 		}
 		return switch (facts.liveness()) {
-			case DEAD -> ActionDecision.allow(ActionType.RECOVER);
+			case DEAD -> facts.savedAfterDeath().getAsBoolean()
+					? ActionDecision.confirm(ActionType.RECOVER, "Its node is dead, but its steps were saved after that. "
+							+ "If a remote worker is still busy, it will break and may process the same data twice.")
+					: ActionDecision.allow(ActionType.RECOVER);
 			case ALIVE -> ActionDecision.deny(ActionType.RECOVER, "Its node is alive");
 			case UNKNOWN -> ActionDecision.confirm(ActionType.RECOVER, "It is not known which node runs it. "
 					+ "If the job is alive, it will break and may process the same data twice.");
