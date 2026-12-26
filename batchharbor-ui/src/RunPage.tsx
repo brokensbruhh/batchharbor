@@ -3,7 +3,7 @@ import { ActionBar } from './actions'
 import { ActionTable } from './ActionTable'
 import { ApiError, get, type ActionList, type Dashboard, type Details, type Execution } from './api'
 import { ExecutionTable, StateLabel } from './ExecutionTable'
-import { durationOf, formatDuration, formatFull, formatStart, isActive } from './format'
+import { durationOf, formatDuration, formatFull, formatStart, isActive, silentSince } from './format'
 import { LoadError } from './LoadError'
 import type { Live } from './live'
 import { stepState } from './steps'
@@ -36,7 +36,7 @@ export function runFingerprint(dashboard: Dashboard | null, id: number, instance
   return [...byId.values()]
     .sort((a, b) => a.id - b.id)
     .map((it) => {
-      const heartbeat = it.state === 'STUCK' ? (it.node?.lastHeartbeatAt ?? '') : ''
+      const heartbeat = silentSince(it) ?? ''
       return `${it.id}|${it.state}|${it.startedAt ?? ''}|${it.endedAt ?? ''}|${it.node?.hostName ?? ''}|${heartbeat}`
     })
     .join('\n')
@@ -156,6 +156,17 @@ function Times({ execution, now }: { execution: Execution; now: number }) {
 function Silence({ execution, now }: { execution: Execution; now: number }) {
   if (execution.state !== 'STUCK' || !execution.node) {
     return null
+  }
+  if (execution.endedAt) {
+    return (
+      <section className="panel state-STUCK">
+        <h3>The end was not saved</h3>
+        <p>
+          The job ended at {formatStart(execution.endedAt, now)}, but Spring Batch could not save that. Recover it to mark it as
+          failed, then restart it.
+        </p>
+      </section>
+    )
   }
   return (
     <section className="panel state-STUCK">

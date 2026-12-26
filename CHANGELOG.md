@@ -8,6 +8,7 @@
 - The end of a job is recorded even if the database cannot store the text of its error.
 - The end of a job is recorded after all `afterJob` listeners of the application. Until then a restart asks for confirmation.
 - The node and the failure cause are recorded when another `beforeJob` listener throws an exception.
+- A job that ended while the database was unavailable no longer stays `RUNNING` until its node is restarted. It becomes `STUCK` after `heartbeat.stale-after`, and Recover is allowed. The same applies if the database rejects the error text, for example a NUL character on PostgreSQL.
 - Restart warns again that a partitioned tasklet repeats its work if the partitioned step and its partitions have the same name. This was broken in 0.2.1. Steps with a colon in the name are no longer taken for partitions of one step.
 - Recover asks for confirmation if steps were saved after the node died. With remote partitioning the workers may still be busy.
 - An execution whose id was used before, for example after the `BATCH_*` tables were created anew, no longer belongs to the old node.

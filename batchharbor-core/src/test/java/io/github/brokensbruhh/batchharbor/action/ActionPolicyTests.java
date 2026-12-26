@@ -36,9 +36,11 @@ class ActionPolicyTests {
 			# status,  node,    finished, STOP,  RESTART, ABANDON, RECOVER
 			STARTING,  ALIVE,   false,    allow, deny,    deny,    deny
 			STARTED,   ALIVE,   false,    allow, deny,    deny,    deny
+			STARTED,   ALIVE,   true,     deny,  deny,    deny,    allow
 			STARTED,   DEAD,    false,    deny,  deny,    deny,    allow
 			STARTED,   UNKNOWN, false,    allow, deny,    deny,    confirm
 			STOPPING,  ALIVE,   false,    deny,  deny,    deny,    deny
+			STOPPING,  ALIVE,   true,     deny,  deny,    deny,    allow
 			STOPPING,  DEAD,    false,    deny,  deny,    deny,    allow
 			STOPPED,   ALIVE,   true,     deny,  allow,   confirm, deny
 			STOPPED,   ALIVE,   false,    deny,  confirm, confirm, deny
@@ -79,6 +81,14 @@ class ActionPolicyTests {
 		assertThat(outcome(ActionType.RESTART, facts)).isEqualTo(restart);
 		assertThat(outcome(ActionType.ABANDON, facts)).isEqualTo(abandon);
 		assertThat(outcome(ActionType.RECOVER, facts)).isEqualTo(recover);
+	}
+
+	@Test
+	void recoversAStepThatWasNotSavedWhenItEnded() {
+		Facts facts = new Facts(BatchStatus.FAILED, NodeLiveness.ALIVE, true, true, true, JobPresence.RESTARTABLE,
+				List::of, () -> false);
+		assertThat(outcome(ActionType.RESTART, facts)).isEqualTo("deny");
+		assertThat(outcome(ActionType.RECOVER, facts)).isEqualTo("allow");
 	}
 
 	@Test

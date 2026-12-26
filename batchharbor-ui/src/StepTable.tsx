@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Details, Execution } from './api'
 import { StateLabel } from './ExecutionTable'
-import { formatDuration, formatNumber, isActive } from './format'
+import { formatDuration, formatNumber, isActive, silentSince } from './format'
 import { runHash } from './route'
 import { toRows, type StepRow } from './steps'
 
@@ -17,8 +17,12 @@ function windowOf(execution: Execution, rows: StepRow[], now: number): Window {
   const start = Math.min(...(execution.startedAt ? [Date.parse(execution.startedAt)] : []), ...starts)
   const ends = rows.flatMap((it) => it.endedAt ?? [])
   const end = execution.endedAt ? Date.parse(execution.endedAt) : now
-  const silentSince = execution.state === 'STUCK' && execution.node ? Date.parse(execution.node.lastHeartbeatAt) : null
-  return { start, end: Math.max(end, start + 1, ...ends), silentSince }
+  const lastHeartbeatAt = silentSince(execution)
+  return {
+    start,
+    end: Math.max(end, start + 1, ...ends),
+    silentSince: lastHeartbeatAt ? Date.parse(lastHeartbeatAt) : null,
+  }
 }
 
 export function StepTable({ details, now }: { details: Details; now: number }) {

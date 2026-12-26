@@ -1,5 +1,7 @@
 package io.github.brokensbruhh.batchharbor.node;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
@@ -42,7 +44,7 @@ public class NodeTrackingListener implements JobExecutionListener {
 	@Override
 	public void beforeJob(JobExecution jobExecution) {
 		bind(jobExecution);
-		this.jobStarts.started(jobExecution.getJobInstance().getId(), jobExecution.getId());
+		this.jobStarts.started(jobExecution);
 	}
 
 	private void bind(JobExecution jobExecution) {
@@ -55,32 +57,61 @@ public class NodeTrackingListener implements JobExecutionListener {
 		}
 	}
 
+	/**
+	 * Must be called before the other listeners of afterJob: by then Spring Batch has saved the end
+	 * of the job.
+	 */
+	public void endSaved(JobExecution jobExecution) {
+		this.jobStarts.endSaved(jobExecution.getId());
+	}
+
 	@Override
 	public void afterJob(JobExecution jobExecution) {
+		this.jobStarts.ended(jobExecution.getId());
+		recordEnd(jobExecution);
+	}
+
+	/**
+	 * Records jobs that are over although afterJob was not called or failed.
+	 * @param patience how long Spring Batch may wait for the database to save the end
+	 */
+	void recordMissedEnds(Duration patience) {
+		for (RunningJob job : this.jobStarts.missedEnds(patience)) {
+			if (recordEnd(job.execution()) && !job.isEndSaved()) {
+				logger.warn("Spring Batch could not save the end of job execution " + job.execution().getId()
+						+ ". Recover it to be able to restart it");
+			}
+		}
+	}
+
+	private boolean recordEnd(JobExecution jobExecution) {
 		try {
-			markFinished(jobExecution.getId(), FailureCause.of(jobExecution, this.masker));
+			markFinished(jobExecution, FailureCause.of(jobExecution, this.masker));
+			this.jobStarts.endRecorded(jobExecution.getId());
+			return true;
 		}
 		catch (RuntimeException ex) {
-			logger.warn("BatchHarbor could not record the end of job execution " + jobExecution.getId() + ": "
-					+ ex.getMessage());
-		}
-		finally {
-			this.jobStarts.ended(jobExecution.getId());
+			logger.warn("BatchHarbor could not record the end of job execution " + jobExecution.getId()
+					+ " and will try again: " + ex.getMessage());
+			return false;
 		}
 	}
 
 	/** The cause may contain characters that the database encoding cannot store. */
-	private void markFinished(long jobExecutionId, @Nullable String failureCause) {
+	private void markFinished(JobExecution jobExecution, @Nullable String failureCause) {
+		long id = jobExecution.getId();
+		LocalDateTime end = jobExecution.getEndTime();
+		Duration ago = (end != null) ? Duration.between(end, LocalDateTime.now()) : Duration.ZERO;
 		try {
-			this.repository.markFinished(jobExecutionId, failureCause);
+			this.repository.markFinished(id, failureCause, ago);
 		}
 		catch (DataAccessException ex) {
 			if (failureCause == null) {
 				throw ex;
 			}
-			logger.warn("BatchHarbor could not record the failure cause of job execution " + jobExecutionId + ": "
+			logger.warn("BatchHarbor could not record the failure cause of job execution " + id + ": "
 					+ ex.getMessage());
-			this.repository.markFinished(jobExecutionId, null);
+			this.repository.markFinished(id, null, ago);
 		}
 	}
 

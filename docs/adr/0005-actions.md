@@ -20,6 +20,7 @@ Execution sequence:
 
 - If the node holding an `IN_PROGRESS` lock has an overdue heartbeat (`NodeLiveness.DEAD`), the next caller marks that lock `FAILED` and proceeds.
 - If the result cannot be recorded after 10 attempts, the node tries again every 2 seconds until it is recorded or the node shuts down. The caller gets the action as `IN_PROGRESS`.
+- `RECOVER` is denied while the node is alive, unless that node has set `FINISHED_AT` and the status is still running. See below.
 - `RECOVER` on a dead node requires confirmation if `BATCH_STEP_EXECUTION.LAST_UPDATED` is later than the last heartbeat by more than half of `stale-after`. A node that has died could not save a step that late, because `heartbeat.interval` is at most half of `stale-after`. Failed steps are ignored, since `JobOperator.recover` updates them too.
 - `JobOperator.restart` typically blocks until job completion, so restarts execute on a dedicated thread pool (`batchharbor.actions.pool-size`, no queue) and return as soon as `NodeTrackingListener.beforeJob` reports the new execution ID.
 - Actions default to disabled and require both `batchharbor.actions.enabled=true` and Spring Security with `BATCHHARBOR_OPERATOR` (checked via Servlet API).
@@ -42,6 +43,20 @@ In Spring Batch 6.1.1, `JobOperator.stop` updates `BATCH_JOB_EXECUTION` and, whe
 To avoid that, `StopRequest` passes a shallow copy of `JobExecution` to `JobOperator.stop` that drops ordinary chunk steps (they already see the stop on chunk commit) and keeps only `StoppableTasklet` or steps overriding `StoppableStep.stop`. If Stop still hits a concurrency conflict after the execution is already `STOPPED`, the action is recorded as `SUCCEEDED`. Verified by `stopNeverBreaksAStepThatSavesItsProgress` (20 concurrent high-frequency chunk jobs across PostgreSQL, MySQL, and MariaDB).
 
 Because of this, if a worker dies between Stop and chunk completion, the job ends up `STOPPED` while its step stays `STARTED`, which Spring Batch refuses to restart. `ActionPolicy` therefore permits `RECOVER` on a `STOPPED` execution when a step is still running and the node is dead.
+
+## Job end that Spring Batch could not save
+
+`AbstractJob.execute` sets the end time, saves the execution, calls `afterJob` and saves the execution again. If the first save fails, `afterJob` is not called. The execution stays `STARTED` in the database, its node is alive, and before 0.2.2 nothing could be done with it until the node was restarted.
+
+`JobEndWatch` checks the jobs of its JVM every `heartbeat.interval` and sets `FINISHED_AT` for a job that is over:
+
+- The end time is set, but `afterJob` was not called within `heartbeat.stale-after`. Until then Spring Batch may still wait for a connection.
+- `afterJob` was called, but a listener of the application threw an exception, so the remaining listeners were skipped. Spring Batch saves the execution once more after that, which changes its version.
+- `NodeTrackingListener.afterJob` could not write to the database.
+
+Spring Batch saves the status before `FINISHED_AT` is set. So a running status together with `FINISHED_AT` means that the end was lost: the state is `STUCK`, and `RECOVER` is allowed on a live node. A job that still works has no end time and cannot get `FINISHED_AT`.
+
+A check of the job thread was rejected, because threads of a pool stay alive after the job.
 
 ## Limitations
 

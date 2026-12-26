@@ -384,6 +384,21 @@ it('explains a stuck run and offers to recover it', async () => {
   expect(settle.querySelector('.tape-silence')).toBeTruthy()
 })
 
+it('explains a run whose end was not saved', async () => {
+  runs[6] = failedImport({
+    execution: execution(6, { state: 'STUCK' }),
+    failureCause: null,
+    exitMessage: null,
+    steps: [step('settle', { status: 'STARTED', endedAt: null, durationMs: null })],
+    allowedActions: [deny('STOP', 'It has ended'), deny('RESTART', 'Recover it first'), deny('ABANDON', 'x'), allow('RECOVER')],
+  })
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'The end was not saved' })).toBeTruthy()
+  expect(screen.queryByText(/silent since/)).toBeNull()
+  const settle = screen.getByRole('rowheader', { name: 'settle' }).closest('tr')!
+  expect(settle.querySelector('.tape-silence')).toBeNull()
+})
+
 it('opens partitions on demand', async () => {
   const user = userEvent.setup()
   runs[6] = failedImport({

@@ -81,7 +81,7 @@ Headless worker nodes (without Spring MVC) should also include the starter so th
 
 ## What it does
 
-- Detects stuck jobs via per-node heartbeats: executions owned by silent nodes show up as `STUCK` instead of `RUNNING`.
+- Detects stuck jobs via per-node heartbeats: executions owned by silent nodes show up as `STUCK` instead of `RUNNING`. So do jobs that ended while Spring Batch could not save that.
 - Puts the failure context on one screen: root cause, failed step (including collapsed partitions), read/write/skip counters, job parameters, and previous attempts.
 - Validates `stop`, `restart`, `recover`, and `abandon` server-side in `ActionPolicy`, warns on non-idempotent risks (such as restarting an interrupted tasklet), and guards against double clicks with a DB unique lock + `Idempotency-Key`.
 - Logs every operator action with username, timestamp, optional reason, and outcome.
@@ -129,7 +129,7 @@ With Micrometer on the classpath, the starter registers these meters:
 
 | Meter | Type | Description |
 |---|---|---|
-| `batchharbor.executions.stuck` | gauge | Unfinished executions whose node stopped sending heartbeats, regardless of age |
+| `batchharbor.executions.stuck` | gauge | Unfinished executions whose node stopped sending heartbeats or whose end was not saved, regardless of age |
 | `batchharbor.nodes.alive` | gauge | Nodes with a fresh heartbeat |
 | `batchharbor.live.streams` | gauge | Open dashboard streams on this node |
 | `batchharbor.actions` | counter | Operator actions, tagged with `type` and `outcome` |
