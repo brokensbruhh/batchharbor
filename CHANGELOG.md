@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
 ### Fixed
 - The heartbeat no longer stops for good after a JVM error such as `OutOfMemoryError`.
 - A node with all its database connections in use no longer looks dead. If the HikariCP pool gives no connection, the heartbeat opens its own for one update.
@@ -87,7 +89,8 @@ Initial release:
 - `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
 - `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.
 
-[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brokensbruhh/batchharbor/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/brokensbruhh/batchharbor/releases/tag/v0.1.0
