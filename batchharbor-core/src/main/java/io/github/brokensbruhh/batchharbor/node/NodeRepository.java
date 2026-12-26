@@ -73,9 +73,12 @@ public class NodeRepository {
 		}
 	}
 
-	public void markFinished(long jobExecutionId, @Nullable String failureCause) {
-		update("UPDATE BATCHHARBOR_EXECUTION_NODE SET FINISHED_AT = " + this.dialect.utcNow()
-				+ ", FAILURE_CAUSE = ? WHERE JOB_EXECUTION_ID = ?", failureCause, jobExecutionId);
+	/**
+	 * @param ago how long ago the execution finished
+	 */
+	public void markFinished(long jobExecutionId, @Nullable String failureCause, Duration ago) {
+		update("UPDATE BATCHHARBOR_EXECUTION_NODE SET FINISHED_AT = " + this.dialect.utcNow() + " - INTERVAL '"
+				+ Math.max(ago.toSeconds(), 0) + "' SECOND, FAILURE_CAUSE = ? WHERE JOB_EXECUTION_ID = ?", failureCause, jobExecutionId);
 	}
 
 	public Optional<String> findFailureCause(long jobExecutionId) {

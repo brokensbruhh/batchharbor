@@ -74,6 +74,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 				Map.entry(this.batch.execution("job", "STARTED"), ExecutionState.RUNNING),
 				Map.entry(withNode("STARTED", 120, false), ExecutionState.STUCK),
 				Map.entry(withNode("STOPPING", 120, false), ExecutionState.STUCK),
+				Map.entry(withNode("STARTED", 5, true), ExecutionState.STUCK),
 				Map.entry(withNode("STOPPING", 5, false), ExecutionState.STOPPING),
 				Map.entry(withNode("STOPPED", 5, false), ExecutionState.STOPPING),
 				Map.entry(withNode("STOPPED", 5, true), ExecutionState.STOPPED),
@@ -92,7 +93,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 				.containsExactlyInAnyOrderElementsOf(
 						expected.keySet().stream().filter((id) -> expected.get(id) == state).toList());
 		}
-		assertThat(this.queries.countStuck()).isEqualTo(2L);
+		assertThat(this.queries.countStuck()).isEqualTo(3L);
 	}
 
 	private long withNode(String status, int heartbeatAgeSeconds, boolean finished) {
@@ -182,6 +183,24 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		ExecutionSummary row = this.queries.findExecution(id).orElseThrow().summary();
 		assertThat(row.endedAt()).isNull();
 		assertThat(row.duration()).isEqualTo(Duration.ofMinutes(10));
+	}
+
+	@Test
+	void endThatSpringBatchCouldNotSaveIsKnownFromTheNode() {
+		LocalDateTime now = LocalDateTime.now(ZONE);
+		long lost = this.batch.execution(this.batch.instance("job"), "STARTED", now.minusHours(2), null);
+		this.batch.node(lost, 5, true);
+		long recovered = this.batch.execution(this.batch.instance("job"), "FAILED", now.minusHours(2), now);
+		this.batch.node(recovered, 5, true);
+		new JdbcTemplate(dataSource()).update("UPDATE BATCHHARBOR_EXECUTION_NODE SET FINISHED_AT = FINISHED_AT "
+				+ "- INTERVAL '3600' SECOND");
+
+		assertThat(this.queries.countStuck()).isEqualTo(1);
+		for (long id : List.of(lost, recovered)) {
+			ExecutionSummary row = this.queries.findExecution(id).orElseThrow().summary();
+			assertThat(row.endedAt()).isCloseTo(Instant.now().minus(1, ChronoUnit.HOURS), within(30, ChronoUnit.SECONDS));
+			assertThat(row.duration()).isCloseTo(Duration.ofHours(1), Duration.ofMinutes(1));
+		}
 	}
 
 	/** Spring Batch writes the time of recover and abandon over the end of the execution. */

@@ -151,7 +151,7 @@ class NodeRepositoryTests {
 		this.repository.heartbeat("old-node", "app-1");
 		this.repository.heartbeat("new-node", "app-2");
 		this.repository.bind(4L, "old-node");
-		this.repository.markFinished(4L, "old cause");
+		this.repository.markFinished(4L, "old cause", Duration.ZERO);
 
 		this.repository.bind(4L, "new-node");
 

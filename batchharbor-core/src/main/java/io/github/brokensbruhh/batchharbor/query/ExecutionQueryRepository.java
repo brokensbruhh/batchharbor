@@ -61,6 +61,8 @@ public class ExecutionQueryRepository {
 
 	private final String state;
 
+	private final String stuck;
+
 	private final String selectSummary;
 
 	/**
@@ -82,8 +84,10 @@ public class ExecutionQueryRepository {
 		this.clock = clock;
 		// An unknown node gives NULL here, which matches neither comparison.
 		this.heartbeatAge = dialect.heartbeatAgeMillis();
-		this.state = "CASE WHEN e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND " + this.heartbeatAge
-				+ " > :staleAfter THEN 'STUCK' WHEN e.STATUS IN ('STARTING', 'STARTED') THEN 'RUNNING' "
+		// Spring Batch saves the status before FINISHED_AT is set, unless saving fails.
+		this.stuck = "e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND (" + this.heartbeatAge
+				+ " > :staleAfter OR x.FINISHED_AT IS NOT NULL)";
+		this.state = "CASE WHEN " + this.stuck + " THEN 'STUCK' WHEN e.STATUS IN ('STARTING', 'STARTED') THEN 'RUNNING' "
 				+ "WHEN e.STATUS = 'STOPPING' OR (e.STATUS = 'STOPPED' AND x.FINISHED_AT IS NULL AND "
 				+ this.heartbeatAge + " <= :staleAfter) THEN 'STOPPING' ELSE e.STATUS END";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
@@ -207,8 +211,7 @@ public class ExecutionQueryRepository {
 	public long countStuck() {
 		return this.jdbc
 			.sql("SELECT COUNT(*)" + fromExecutions()
-					+ " WHERE e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND " + this.heartbeatAge
-					+ " > :staleAfter")
+					+ " WHERE " + this.stuck)
 			.params(params())
 			.query(Long.class)
 			.single();
@@ -366,9 +369,11 @@ public class ExecutionQueryRepository {
 		Instant startedAt = toInstant(rs, "START_TIME", this.batchTimeZone);
 		String hostName = rs.getString("HOST_NAME");
 		Instant heartbeatAt = toInstant(rs, "HEARTBEAT_AT", ZoneOffset.UTC);
+		Instant finishedAt = toInstant(rs, "FINISHED_AT", ZoneOffset.UTC);
 		Instant endedAt = executionState.isActive() ? null
-				: realEnd(executionState, startedAt, toInstant(rs, "END_TIME", this.batchTimeZone),
-						toInstant(rs, "FINISHED_AT", ZoneOffset.UTC), heartbeatAt);
+				: (executionState == ExecutionState.STUCK && finishedAt != null) ? finishedAt
+				: realEnd(executionState, startedAt, toInstant(rs, "END_TIME", this.batchTimeZone), finishedAt,
+						heartbeatAt);
 		ExecutionSummary.Node node = (hostName != null && heartbeatAt != null)
 				? new ExecutionSummary.Node(hostName, heartbeatAt) : null;
 		return new ExecutionSummary(rs.getLong("JOB_EXECUTION_ID"), rs.getLong("JOB_INSTANCE_ID"),
@@ -386,8 +391,11 @@ public class ExecutionQueryRepository {
 		if (startedAt == null || endedAt == null || lastSeen == null || !lastSeen.isBefore(endedAt)) {
 			return endedAt;
 		}
+		// With a wrong time zone in the settings both times of Spring Batch are shifted.
+		boolean comparable = finishedAt == null
+				|| (state == ExecutionState.FAILED && !finishedAt.isBefore(startedAt));
 		boolean replaced = state == ExecutionState.ABANDONED
-				|| (finishedAt == null && lastSeen.plus(this.staleAfter).isBefore(endedAt));
+				|| (comparable && lastSeen.plus(this.staleAfter).isBefore(endedAt));
 		if (!replaced) {
 			return endedAt;
 		}

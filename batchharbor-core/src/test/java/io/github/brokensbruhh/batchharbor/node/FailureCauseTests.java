@@ -1,5 +1,6 @@
 package io.github.brokensbruhh.batchharbor.node;
 
+import java.time.Duration;
 import java.util.List;
 
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
@@ -80,7 +81,8 @@ class FailureCauseTests {
 
 		listener.afterJob(execution);
 
-		verify(repository).markFinished(5L, "IllegalStateException: Failed ****** password=****** Bearer ******");
+		verify(repository).markFinished(5L, "IllegalStateException: Failed ****** password=****** Bearer ******",
+				Duration.ZERO);
 	}
 
 }

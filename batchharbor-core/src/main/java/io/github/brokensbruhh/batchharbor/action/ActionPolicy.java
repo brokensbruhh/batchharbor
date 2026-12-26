@@ -66,9 +66,14 @@ final class ActionPolicy {
 
 	private static ActionDecision stop(Facts facts) {
 		return switch (facts.status()) {
-			case STARTING, STARTED -> (facts.liveness() == NodeLiveness.DEAD)
-					? ActionDecision.deny(ActionType.STOP, "Its node is dead, so there is nothing to stop. Recover it")
-					: ActionDecision.allow(ActionType.STOP);
+			case STARTING, STARTED -> {
+				if (facts.liveness() == NodeLiveness.DEAD) {
+					yield ActionDecision.deny(ActionType.STOP, "Its node is dead, so there is nothing to stop. Recover it");
+				}
+				yield facts.finished()
+						? ActionDecision.deny(ActionType.STOP, "It has ended, but Spring Batch could not save that. Recover it")
+						: ActionDecision.allow(ActionType.STOP);
+			}
 			case STOPPING -> ActionDecision.deny(ActionType.STOP, "It is already stopping");
 			default -> ActionDecision.deny(ActionType.STOP, "It is not running");
 		};
@@ -77,7 +82,9 @@ final class ActionPolicy {
 	private static ActionDecision restart(Facts facts) {
 		String obstacle = switch (facts.status()) {
 			case STARTING, STARTED, STOPPING -> (facts.liveness() == NodeLiveness.DEAD)
-					? "Its node is dead. Recover it first" : "It is still running";
+					? "Its node is dead. Recover it first"
+					: facts.finished() ? "It has ended, but Spring Batch could not save that. Recover it first"
+							: "It is still running";
 			case COMPLETED -> "It is completed";
 			case ABANDONED -> "It is abandoned";
 			case UNKNOWN -> "Spring Batch does not restart executions with status UNKNOWN: "
@@ -96,7 +103,9 @@ final class ActionPolicy {
 		if (obstacle == null && facts.endedWithARunningStep()) {
 			obstacle = switch (facts.liveness()) {
 				case DEAD -> "Its node died before the last step ended. Recover it first";
-				case ALIVE -> "Its last step has not ended yet";
+				case ALIVE -> facts.finished()
+						? "Its last step has ended, but Spring Batch could not save that. Recover it first"
+						: "Its last step has not ended yet";
 				case UNKNOWN -> "It is not known whether its last step has ended. Recover it first";
 			};
 		}
@@ -148,7 +157,9 @@ final class ActionPolicy {
 					? ActionDecision.confirm(ActionType.RECOVER, "Its node is dead, but its steps were saved after that. "
 							+ "If a remote worker is still busy, it will break and may process the same data twice.")
 					: ActionDecision.allow(ActionType.RECOVER);
-			case ALIVE -> ActionDecision.deny(ActionType.RECOVER, "Its node is alive");
+			// The node reports the end only when nothing runs any more.
+			case ALIVE -> facts.finished() ? ActionDecision.allow(ActionType.RECOVER)
+					: ActionDecision.deny(ActionType.RECOVER, "Its node is alive");
 			case UNKNOWN -> ActionDecision.confirm(ActionType.RECOVER, "It is not known which node runs it. "
 					+ "If the job is alive, it will break and may process the same data twice.");
 		};

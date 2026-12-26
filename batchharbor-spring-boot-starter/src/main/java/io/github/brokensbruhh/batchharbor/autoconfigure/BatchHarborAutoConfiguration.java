@@ -11,6 +11,7 @@ import io.github.brokensbruhh.batchharbor.action.GracefulStop;
 import io.github.brokensbruhh.batchharbor.cleanup.NodeCleanup;
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.node.JobEndWatch;
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
@@ -98,6 +99,12 @@ public class BatchHarborAutoConfiguration {
 	NodeTrackingListener batchHarborNodeTrackingListener(NodeRepository repository, NodeHeartbeat heartbeat,
 			JobStarts jobStarts, SecretMasker masker) {
 		return new NodeTrackingListener(repository, heartbeat, jobStarts, masker);
+	}
+
+	@Bean
+	@ConditionalOnMissingBean
+	JobEndWatch batchHarborJobEndWatch(NodeTrackingListener listener, BatchHarborProperties properties) {
+		return new JobEndWatch(listener, properties.heartbeat().interval(), properties.heartbeat().staleAfter());
 	}
 
 	@Bean

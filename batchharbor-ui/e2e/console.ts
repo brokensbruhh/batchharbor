@@ -34,6 +34,9 @@ export async function signIn(page: Page, user: 'operator' | 'viewer') {
 /** Opens the newest run of the job in the given state, waiting until it appears. */
 export async function openRun(page: Page, state: string, job: string, timeout?: number) {
   await page.goto('/batchharbor/')
+  // The last run of the demo history. Before it, a failed run may be the one that the demo abandons a moment later.
+  const lastOfHistory = page.getByRole('row').filter({ hasText: 'Stopped' }).getByRole('link', { name: 'buildReports' })
+  await expect(lastOfHistory.first()).toBeVisible({ timeout: 60_000 })
   await page
     .getByRole('row')
     .filter({ hasText: state })
