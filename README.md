@@ -75,6 +75,8 @@ batchharbor:
 | `BATCHHARBOR_VIEWER` | Read-only access when Spring Security is present |
 | `BATCHHARBOR_OPERATOR` | Read access + stop, restart, recover, abandon |
 
+The authority in Spring Security needs the usual prefix: `ROLE_BATCHHARBOR_OPERATOR`. `hasRole` and `roles(...)` add it, but roles from a JWT often come without it, or with `SCOPE_`. A `RoleHierarchy` is not taken into account.
+
 For Flyway/Liquibase migrations, use the DDL scripts for [PostgreSQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-postgresql.sql) or [MySQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-mysql.sql). On large histories, apply the optional indexes in [docs/sql](docs/sql).
 
 Headless worker nodes (without Spring MVC) should also include the starter so they emit heartbeats and record node ownership.
@@ -153,7 +155,13 @@ With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` i
 ## Known limitations
 
 - Restart requires the `Job` bean to be present in the same application. If the job injects `JobOperator` itself, that dependency must be `@Lazy`, otherwise Spring Batch does not know the job.
-- Standard `Tasklet` steps cannot be interrupted mid-execution; they stop once their method returns.
+- Restart and Abandon need the classes of all job parameters. Without them the action ends as `FAILED`.
+- Standard `Tasklet` steps cannot be interrupted mid-execution; they stop once their method returns. The same applies to a `StoppableTasklet` inside a partition.
+- Stop does not reach a job that runs inside a `JobStep`. Stop that job separately.
+- The node of a job is not tracked if its bean does not extend `AbstractJob`, for example because of a JDK proxy. There is a warning in the log.
+- One database can hold only one set of `BATCH_*` tables that BatchHarbor watches. The `BATCHHARBOR_*` tables have no prefix, so two applications with different table prefixes would mix up their executions.
+- Spring Batch stores local time without a zone. All nodes must run in the same time zone. If the console runs in another one, set `batchharbor.time-zone`.
+- The audit log is not pruned. Delete old rows of `BATCHHARBOR_AUDIT` yourself, but only those where `ACTIVE_EXECUTION_ID` is null.
 - A node is considered dead after `batchharbor.heartbeat.stale-after` (default `60s`). If a node stalls longer than that (e.g. long GC pause or network partition) and resumes, recovering and restarting its job can duplicate work.
 - With remote partitioning or remote chunking, only the node that started the job has a heartbeat. If it dies, the job is `STUCK` even if remote workers are still busy. Recover asks for confirmation if a step was saved after the node died, but a worker that has not saved anything since then is not noticed.
 - When all pooled connections are in use, the heartbeat waits for the pool and then opens one short-lived connection. This works with HikariCP, and only if `heartbeat.interval` plus the pool's `connection-timeout` is less than `heartbeat.stale-after` (the defaults are 10, 30 and 60 seconds). With other pools, keep a connection free: a `Tasklet` holds one until it returns.
