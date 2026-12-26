@@ -1,11 +1,12 @@
 name: Release
 
-# git tag v0.1.0 && git push origin v0.1.0
+# Wait until CI on main is green, then: git tag v0.1.0 && git push origin v0.1.0
 on:
   push:
     tags: ['v*']
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -18,8 +19,19 @@ jobs:
       CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
       MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      # Pinned, because this job has the signing key.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: CI must have passed on main for this commit
+        run: |
+          sha=$(git rev-parse HEAD)
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push&status=success" --jq .total_count)
+          if ! [ "$passed" -ge 1 ]; then
+            echo "::error::CI has not passed on main for $sha. Wait for it and run this job again."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
@@ -31,7 +43,6 @@ jobs:
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
       - name: The tag must be the version of the project
         run: test "v$(sh ./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout -N)" = "$GITHUB_REF_NAME"
-      # The tests have passed on main already.
       - run: sh ./mvnw -B -ntp -Prelease -DskipTests -Dgpg.skip=true verify
         if: env.CENTRAL_USERNAME == ''
       # Uploads for a check. The last step is a click on https://central.sonatype.com/publishing
