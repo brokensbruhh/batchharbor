@@ -138,6 +138,18 @@ class JobEndWatchTests {
 	}
 
 	@Test
+	void doesNotRecordTheEndTwiceIfTheDatabaseIsSlow() {
+		willAnswer((call) -> {
+			Thread.sleep(500);
+			return null;
+		}).given(this.nodes).markFinished(anyLong(), any(), any());
+
+		run();
+
+		verify(this.nodes).markFinished(eq(1L), any(), any());
+	}
+
+	@Test
 	void triesAgainIfTheEndCannotBeRecorded() {
 		willThrow(DataAccessResourceFailureException.class).willThrow(DataAccessResourceFailureException.class)
 			.willDoNothing()

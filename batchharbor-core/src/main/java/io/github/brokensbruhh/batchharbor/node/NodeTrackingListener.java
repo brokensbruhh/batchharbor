@@ -67,8 +67,10 @@ public class NodeTrackingListener implements JobExecutionListener {
 
 	@Override
 	public void afterJob(JobExecution jobExecution) {
-		this.jobStarts.ended(jobExecution.getId());
-		recordEnd(jobExecution);
+		if (!recordEnd(jobExecution)) {
+			// Only now, otherwise JobEndWatch could record the same end at the same time.
+			this.jobStarts.ended(jobExecution.getId());
+		}
 	}
 
 	/**
