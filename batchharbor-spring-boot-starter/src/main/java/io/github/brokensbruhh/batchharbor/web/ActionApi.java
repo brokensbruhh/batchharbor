@@ -114,6 +114,9 @@ public class ActionApi {
 			}
 			ApiModel.ActionBody action = JsonResponses.MAPPER.readValue(body, ApiModel.ActionBody.class);
 			if (action != null && action.type() != null) {
+				if (action.reason() != null && !RequestParams.isStorable(action.reason())) {
+					throw new ApiException(HttpStatus.BAD_REQUEST, "The reason has characters that cannot be stored");
+				}
 				return action;
 			}
 		}

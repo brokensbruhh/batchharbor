@@ -116,7 +116,8 @@ class PlainApplicationConsoleTests extends AbstractConsoleTests {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "/executions?size=0", "/executions?size=201", "/executions?size=x",
-			"/executions?state=BROKEN", "/executions?from=yesterday", "/executions?cursor=1.5", "/executions/abc" })
+			"/executions?state=BROKEN", "/executions?from=yesterday", "/executions?cursor=1.5", "/executions/abc",
+			"/executions?job=%00", "/executions?to=%2B999999999-12-31T23:59:59Z" })
 	void explainsBadParameters(String path) throws Exception {
 		HttpResponse<String> response = this.console.get(path);
 		assertProblem(response, 400);

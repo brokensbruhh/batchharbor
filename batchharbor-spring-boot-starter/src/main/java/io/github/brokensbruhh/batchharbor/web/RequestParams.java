@@ -1,5 +1,6 @@
 package io.github.brokensbruhh.batchharbor.web;
 
+import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.util.function.Function;
 
@@ -45,11 +46,19 @@ final class RequestParams {
 
 	static <T> T convert(String name, String value, Function<String, T> converter) {
 		try {
+			if (!isStorable(value)) {
+				throw new IllegalArgumentException("Not a text");
+			}
 			return converter.apply(value);
 		}
 		catch (IllegalArgumentException | DateTimeException ex) {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "Parameter '" + name + "' has an invalid value");
 		}
+	}
+
+	/** PostgreSQL fails on NUL and on a half of a surrogate pair. */
+	static boolean isStorable(String text) {
+		return text.indexOf('\0') < 0 && StandardCharsets.UTF_8.newEncoder().canEncode(text);
 	}
 
 }
