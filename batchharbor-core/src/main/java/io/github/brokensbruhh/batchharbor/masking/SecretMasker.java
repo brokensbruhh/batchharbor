@@ -19,18 +19,31 @@ public class SecretMasker {
 	public static final String MASK = "******";
 
 	private static final List<String> SENSITIVE_NAMES = List.of("password", "passwd", "pwd", "secret", "token", "key",
-			"credential");
+			"credential", "passphrase", "jwt", "authorization", "cookie");
 
 	/** Without "key": "duplicate key: 5" is the most useful part of an error. */
 	private static final List<String> SENSITIVE_WORDS_IN_TEXT = List.of("password", "passwd", "pwd", "secret", "token",
-			"api[-_]?key", "credential");
+			"api[-_]?key", "credential", "passphrase", "jwt");
 
 	/** Shorter values would turn ordinary words and numbers of a text into asterisks. */
 	private static final int MIN_VALUE_LENGTH = 4;
 
-	private static final Pattern URL_PASSWORD = Pattern.compile("(://[^\\s/:@]*:)[^\\s/@]+(?=@)");
+	/** The password may have a slash, but {@code //host:8080/a@b} has no password. */
+	private static final Pattern URL_PASSWORD = Pattern
+		.compile("(://[^\\s/:@]*:)(?!\\d{1,5}[/,?])[^\\s@]{1,200}(?=@)");
 
 	private static final Pattern BEARER = Pattern.compile("(?i)(\\b(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]{8,}");
+
+	/** Three to five parts, and the first one is JSON in Base64. */
+	private static final Pattern JWT = Pattern
+		.compile("(?<![\\w-])eyJ[\\w-]{5,}\\.[\\w-]*\\.[\\w-]*(?:\\.[\\w-]*){0,2}");
+
+	private static final Pattern AUTHORIZATION = Pattern
+		.compile("(?i)(authorization[\"']?\\s{0,5}[=:]\\s{0,5}[\\[\"']{0,2}(?:(?:bearer|basic|digest|negotiate)\\s+)?)"
+				+ "[^\\s,;\"'\\]}]+");
+
+	private static final Pattern COOKIE = Pattern
+		.compile("(?i)(cookies?[\"']?\\s{0,5}[=:]\\s{0,5})(?:\"[^\"]*\"|'[^']*'|[^\\s;,]++(?:;\\s{0,5}[^\\s;,]++)*+)");
 
 	private final List<String> sensitiveNames;
 
@@ -68,7 +81,10 @@ public class SecretMasker {
 			}
 		}
 		result = replaceSecondPart(URL_PASSWORD, result);
+		result = JWT.matcher(result).replaceAll(MASK);
 		result = replaceSecondPart(BEARER, result);
+		result = replaceSecondPart(AUTHORIZATION, result);
+		result = replaceSecondPart(COOKIE, result);
 		return replaceSecondPart(this.assignment, result);
 	}
 
