@@ -388,6 +388,15 @@ public class ActionService implements DisposableBean {
 			try {
 				return this.jobOperator.restart(jobExecution(request));
 			}
+			catch (IllegalArgumentException ex) {
+				if (started.isDone() || !String.valueOf(ex.getMessage()).contains("Job must not be null")) {
+					throw ex;
+				}
+				// The operator collects the jobs when it is created. A job that needs the operator is
+				// created later, so it is missing there.
+				throw new ActionRejectedException("The JobOperator of Spring Batch does not have this job. "
+						+ "If the job uses JobOperator itself, inject it with @Lazy");
+			}
 			catch (ConcurrencyFailureException ex) {
 				// PostgreSQL rejects one of two jobs that start at the same moment. It is safe to try
 				// again only if nothing has started.
