@@ -14,6 +14,12 @@
 - An execution whose id was used before, for example after the `BATCH_*` tables were created anew, no longer belongs to the old node.
 - Restart works again after the application context is stopped and started.
 - If the database fails while the result of an action is being recorded, the node keeps trying. Before, the execution stayed locked until that node was restarted.
+- `management.health.batchharbor.enabled=false` and `management.health.defaults.enabled=false` turn the health check off.
+- BatchHarbor uses the database and the table prefix from `@EnableJdbcJobRepository`. Before, the application did not start with two `DataSource` beans, or the console read the wrong tables. If it is still not clear which database to use, the error lists the beans and asks for `@BatchDataSource`.
+- Metrics no longer wait up to 30 seconds for a database connection. After a second they return the last known values, and after a minute without an answer `NaN`.
+- More secrets are masked: JWT without `Bearer`, `Authorization` and `Cookie` headers, passwords with a slash in URLs, and parameters with `authorization`, `cookie`, `jwt` or `passphrase` in the name.
+- Restart of a job that injects `JobOperator` without `@Lazy` is rejected with an explanation. Spring Batch does not know such a job, and the action failed with `IllegalArgumentException`.
+- The API answers 400 instead of 500 to a NUL character in the job name or the reason, and to dates that the database does not store.
 
 ## [0.2.1] - 2026-12-25
 

@@ -1,6 +1,7 @@
 package io.github.brokensbruhh.batchharbor.web;
 
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
@@ -136,7 +137,11 @@ public class ConsoleApi {
 	}
 
 	private static Instant toInstant(String value) {
-		return OffsetDateTime.parse(value).toInstant();
+		OffsetDateTime time = OffsetDateTime.parse(value);
+		if (time.getYear() < 1 || time.getYear() > 9000) {
+			throw new DateTimeException("The database does not store such dates");
+		}
+		return time.toInstant();
 	}
 
 	private ServerResponse expectedError(ApiException ex) {

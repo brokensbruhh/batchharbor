@@ -135,24 +135,24 @@ With Micrometer on the classpath, the starter registers these meters:
 | `batchharbor.actions` | counter | Operator actions, tagged with `type` and `outcome` |
 | `batchharbor.actions.duration` | timer | Duration of operator actions, with the same tags |
 
-The first two gauges are read from the shared database, so every node reports the same value. Use `max`, not `sum`, in an alert:
+The first two gauges are read from the shared database, so every node reports the same value. If the database does not answer within a second, they show the last known values for up to a minute, then `NaN`. Use `max`, not `sum`, in an alert:
 
 ```promql
 max(batchharbor_executions_stuck) > 0
 ```
 
-With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` if this node cannot send its heartbeat or read the database. Stuck executions appear in the details and do not change the status.
+With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` if this node cannot send its heartbeat or read the database. Stuck executions appear in the details and do not change the status. `management.health.batchharbor.enabled=false` turns it off.
 
 ## Security
 
 - Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.
-- Parameter values whose names match `password`, `secret`, `token`, `key`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). Audit `REASON` is masked by pattern (URL credentials, Bearer/JWT tokens, and `password=` / `secret=` / `token=` / `additional-keys` values). Masking won't catch everything, so don't put secrets in job parameters or audit reasons.
+- Parameter values whose names match `password`, `secret`, `token`, `key`, `authorization`, `cookie`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). Audit `REASON` is masked by pattern (URL credentials, JWT, `Authorization` and `Cookie` headers, and `password=` / `secret=` / `token=` / `additional-keys` values). Masking won't catch everything, so don't put secrets in job parameters or audit reasons.
 - Without Spring Security, anyone with network access to the app can view the console.
 - All UI assets and fonts are bundled in the JAR with a strict CSP (no external requests).
 
 ## Known limitations
 
-- Restart requires the `Job` bean to be present in the same application.
+- Restart requires the `Job` bean to be present in the same application. If the job injects `JobOperator` itself, that dependency must be `@Lazy`, otherwise Spring Batch does not know the job.
 - Standard `Tasklet` steps cannot be interrupted mid-execution; they stop once their method returns.
 - A node is considered dead after `batchharbor.heartbeat.stale-after` (default `60s`). If a node stalls longer than that (e.g. long GC pause or network partition) and resumes, recovering and restarting its job can duplicate work.
 - With remote partitioning or remote chunking, only the node that started the job has a heartbeat. If it dies, the job is `STUCK` even if remote workers are still busy. Recover asks for confirmation if a step was saved after the node died, but a worker that has not saved anything since then is not noticed.
@@ -178,6 +178,8 @@ With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` i
 | `cleanup.enabled` | `true` | Periodically prune old nodes and links to deleted executions |
 | `cleanup.retention` | `30d` | Retention period after last heartbeat / completion |
 | `masking.additional-keys` | `[]` | Extra parameter name substrings to mask |
+
+BatchHarbor keeps its tables in the database of Spring Batch. It uses the `DataSource` and the table prefix from `@EnableJdbcJobRepository` if that annotation is present, otherwise the bean with `@BatchDataSource` or the main `DataSource`, and `spring.batch.jdbc.table-prefix`.
 
 ## Development
 

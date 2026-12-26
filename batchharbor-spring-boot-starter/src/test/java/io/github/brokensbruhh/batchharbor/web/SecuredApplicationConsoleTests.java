@@ -180,6 +180,16 @@ class SecuredApplicationConsoleTests extends AbstractConsoleTests {
 		assertThat(ConsoleClient.parse(response).get("detail").asString()).contains("RESTART");
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "\\u0000", "\\ud800" })
+	void rejectsAReasonThatCannotBeStored(String text) throws Exception {
+		HttpResponse<String> response = act(this.operator, key(),
+				"{\"type\": \"RESTART\", \"reason\": \"a" + text + "b\"}");
+		PlainApplicationConsoleTests.assertProblem(response, 400);
+		assertThat(ConsoleClient.parse(response).get("detail").asString()).contains("reason");
+		assertThat(this.viewer.json("/audit?execution=" + this.failed).get("items")).isEmpty();
+	}
+
 	@Test
 	void checksTheSizeAndTheKey() throws Exception {
 		String tooLong = "{\"type\": \"RESTART\", \"reason\": \"" + "x".repeat(10_000) + "\"}";

@@ -16,7 +16,6 @@ import io.github.brokensbruhh.batchharbor.node.JobStarts;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.node.NodeTrackingListener;
-import io.github.brokensbruhh.batchharbor.query.BatchTables;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import org.jspecify.annotations.Nullable;
 
@@ -25,6 +24,7 @@ import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -47,43 +47,45 @@ import org.springframework.util.ClassUtils;
 public class BatchHarborAutoConfiguration {
 
 	@Bean
-	@ConditionalOnMissingBean
-	DatabaseDialect batchHarborDatabaseDialect(DataSource dataSource,
-			@BatchDataSource ObjectProvider<DataSource> batchDataSource) {
-		return DatabaseDialect.detect(batchDataSource.getIfAvailable(() -> dataSource));
+	BatchDatabase batchHarborBatchDatabase(ConfigurableListableBeanFactory beans, ObjectProvider<DataSource> dataSource,
+			@BatchDataSource ObjectProvider<DataSource> batchDataSource, Environment environment) {
+		return BatchDatabase.find(beans, dataSource, batchDataSource, environment);
 	}
 
 	@Bean
 	@ConditionalOnMissingBean
-	NodeRepository batchHarborNodeRepository(DataSource dataSource, DatabaseDialect dialect,
-			@BatchDataSource ObjectProvider<DataSource> batchDataSource, BatchHarborProperties properties) {
-		DataSource metadata = batchDataSource.getIfAvailable(() -> dataSource);
+	DatabaseDialect batchHarborDatabaseDialect(BatchDatabase database) {
+		return DatabaseDialect.detect(database.dataSource());
+	}
+
+	@Bean
+	@ConditionalOnMissingBean
+	NodeRepository batchHarborNodeRepository(BatchDatabase database, DatabaseDialect dialect,
+			BatchHarborProperties properties) {
 		if (properties.schema().initialize()) {
-			SchemaInitializer.createTables(metadata, dialect);
+			SchemaInitializer.createTables(database.dataSource(), dialect);
 		}
-		return new NodeRepository(metadata, dialect);
+		return new NodeRepository(database.dataSource(), dialect);
 	}
 
 	@Bean
 	@ConditionalOnMissingBean
-	ExecutionQueryRepository batchHarborExecutionQueryRepository(DataSource dataSource, DatabaseDialect dialect,
-			@BatchDataSource ObjectProvider<DataSource> batchDataSource, BatchHarborProperties properties,
-			Environment environment) {
+	ExecutionQueryRepository batchHarborExecutionQueryRepository(BatchDatabase database, DatabaseDialect dialect,
+			BatchHarborProperties properties) {
 		ZoneId timeZone = (properties.timeZone() != null) ? properties.timeZone() : ZoneId.systemDefault();
-		return new ExecutionQueryRepository(batchDataSource.getIfAvailable(() -> dataSource), dialect,
-				tables(environment), timeZone,
+		return new ExecutionQueryRepository(database.dataSource(), dialect, database.tables(), timeZone,
 				properties.heartbeat().staleAfter(), Clock.systemUTC());
 	}
 
 	@Bean
 	@ConditionalOnMissingBean
-	NodeHeartbeat batchHarborNodeHeartbeat(NodeRepository repository, DataSource dataSource, DatabaseDialect dialect,
-			@BatchDataSource ObjectProvider<DataSource> batchDataSource, BatchHarborProperties properties) {
+	NodeHeartbeat batchHarborNodeHeartbeat(NodeRepository repository, BatchDatabase database, DatabaseDialect dialect,
+			BatchHarborProperties properties) {
 		BatchHarborProperties.Heartbeat settings = properties.heartbeat();
 		if (!ClassUtils.isPresent("com.zaxxer.hikari.HikariDataSource", getClass().getClassLoader())) {
 			return new NodeHeartbeat(repository, settings.interval());
 		}
-		DirectHeartbeat fallback = new DirectHeartbeat(batchDataSource.getIfAvailable(() -> dataSource), dialect);
+		DirectHeartbeat fallback = new DirectHeartbeat(database.dataSource(), dialect);
 		fallback.checkTimeouts(settings.interval(), settings.staleAfter());
 		return new NodeHeartbeat(repository, settings.interval(), fallback);
 	}
@@ -121,9 +123,8 @@ public class BatchHarborAutoConfiguration {
 
 	@Bean
 	@ConditionalOnMissingBean
-	AuditRepository batchHarborAuditRepository(DataSource dataSource, DatabaseDialect dialect,
-			@BatchDataSource ObjectProvider<DataSource> batchDataSource, SecretMasker masker) {
-		return new AuditRepository(batchDataSource.getIfAvailable(() -> dataSource), dialect, masker);
+	AuditRepository batchHarborAuditRepository(BatchDatabase database, DatabaseDialect dialect, SecretMasker masker) {
+		return new AuditRepository(database.dataSource(), dialect, masker);
 	}
 
 	@Bean
@@ -148,15 +149,8 @@ public class BatchHarborAutoConfiguration {
 	@Bean
 	@ConditionalOnMissingBean
 	@ConditionalOnProperty(prefix = "batchharbor.cleanup", name = "enabled", matchIfMissing = true)
-	NodeCleanup batchHarborNodeCleanup(DataSource dataSource, DatabaseDialect dialect,
-			@BatchDataSource ObjectProvider<DataSource> batchDataSource, BatchHarborProperties properties,
-			Environment environment) {
-		return new NodeCleanup(batchDataSource.getIfAvailable(() -> dataSource), dialect, tables(environment),
-				properties.cleanup().retention());
-	}
-
-	private static BatchTables tables(Environment environment) {
-		return new BatchTables(environment.getProperty("spring.batch.jdbc.table-prefix", BatchTables.DEFAULT_PREFIX));
+	NodeCleanup batchHarborNodeCleanup(BatchDatabase database, DatabaseDialect dialect, BatchHarborProperties properties) {
+		return new NodeCleanup(database.dataSource(), dialect, database.tables(), properties.cleanup().retention());
 	}
 
 	private static @Nullable Job findJob(String name, ObjectProvider<JobRegistry> jobRegistry,
