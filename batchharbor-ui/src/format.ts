@@ -39,6 +39,11 @@ export function isActive(state: ExecutionState): boolean {
   return state === 'RUNNING' || state === 'STOPPING'
 }
 
+/** Last heartbeat of a dead node. A stuck run that has an end was lost while its node is alive. */
+export function silentSince({ state, node, endedAt }: Execution): string | null {
+  return state === 'STUCK' && node && !endedAt ? node.lastHeartbeatAt : null
+}
+
 /** Duration in milliseconds (computed live while running), or null if unknown. */
 export function durationOf(execution: Execution, now: number): number | null {
   if (isActive(execution.state) && execution.startedAt) {

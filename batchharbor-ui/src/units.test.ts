@@ -75,6 +75,8 @@ describe('a bar on the tape', () => {
   it('shows since when the node of a stuck job is silent', () => {
     const node = { hostName: 'app-2', lastHeartbeatAt: hoursAgo(9) }
     expect(toBar(execution({ endedAt: null, state: 'STUCK', node }), NOW, DAY)).toEqual({ left: 50, width: 50, silence: 0.75 })
+    const ended = execution({ startedAt: hoursAgo(12), endedAt: hoursAgo(6), state: 'STUCK', node })
+    expect(toBar(ended, NOW, DAY), 'the node is alive, only the end was not saved').toEqual({ left: 50, width: 25, silence: 0 })
   })
 
   it('does not exist before the start and outside of the tape', () => {

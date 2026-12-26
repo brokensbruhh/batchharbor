@@ -1,5 +1,5 @@
 import type { Execution } from './api'
-import { durationOf, formatDuration, formatMark, formatStart, STATE_LABELS } from './format'
+import { durationOf, formatDuration, formatMark, formatStart, silentSince, STATE_LABELS } from './format'
 import { runHash } from './route'
 
 const MINUTE = 60_000
@@ -47,8 +47,9 @@ export function toBar(execution: Execution, now: number, spanMs: number): Bar | 
     return null
   }
   let silence = 0
-  if (execution.state === 'STUCK' && execution.node && end > start) {
-    const lastSeen = Math.max(Date.parse(execution.node.lastHeartbeatAt), start)
+  const lastHeartbeatAt = silentSince(execution)
+  if (lastHeartbeatAt && end > start) {
+    const lastSeen = Math.max(Date.parse(lastHeartbeatAt), start)
     silence = Math.min(Math.max((end - lastSeen) / (end - start), 0), 1)
   }
   return { left: ((start - windowStart) / spanMs) * 100, width: ((end - start) / spanMs) * 100, silence }
@@ -138,8 +139,9 @@ function describe(execution: Execution, now: number): string {
   if (duration !== null) {
     parts.push(formatDuration(duration))
   }
-  if (execution.state === 'STUCK' && execution.node) {
-    parts.push(`${execution.node.hostName} silent since ${formatStart(execution.node.lastHeartbeatAt, now)}`)
+  const lastHeartbeatAt = silentSince(execution)
+  if (lastHeartbeatAt) {
+    parts.push(`${execution.node?.hostName} silent since ${formatStart(lastHeartbeatAt, now)}`)
   }
   return parts.join(', ')
 }

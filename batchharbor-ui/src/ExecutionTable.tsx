@@ -1,5 +1,5 @@
 import type { Execution, ExecutionState } from './api'
-import { durationOf, formatDuration, formatFull, formatStart, STATE_LABELS } from './format'
+import { durationOf, formatDuration, formatFull, formatStart, silentSince, STATE_LABELS } from './format'
 import { runHash } from './route'
 
 const ICONS: Record<ExecutionState, string> = {
@@ -94,8 +94,9 @@ function Node({ execution, now }: { execution: Execution; now: number }) {
   if (!execution.node) {
     return <span className="muted">Not recorded</span>
   }
-  const { hostName, lastHeartbeatAt } = execution.node
-  if (execution.state !== 'STUCK') {
+  const { hostName } = execution.node
+  const lastHeartbeatAt = silentSince(execution)
+  if (!lastHeartbeatAt) {
     return <>{hostName}</>
   }
   return (

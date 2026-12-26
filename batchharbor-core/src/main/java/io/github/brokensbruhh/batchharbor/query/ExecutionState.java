@@ -17,7 +17,7 @@ public enum ExecutionState {
 	/** A stop was requested, the node is still working. */
 	STOPPING(BatchStatus.STOPPING, BatchStatus.STOPPED),
 
-	/** The node died and left the execution unfinished. */
+	/** The node died, or the job ended there, but Spring Batch could not save that. */
 	STUCK(BatchStatus.STARTING, BatchStatus.STARTED, BatchStatus.STOPPING),
 
 	COMPLETED(BatchStatus.COMPLETED),

@@ -327,7 +327,8 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		return executions.stream().map((it) -> {
 			// Ignore routine heartbeat timestamp updates on live nodes.
 			ExecutionSummary.Node node = it.node();
-			Object shown = (node == null || it.state() == ExecutionState.STUCK) ? node : node.hostName();
+			boolean silent = it.state() == ExecutionState.STUCK && it.endedAt() == null;
+			Object shown = (node == null || silent) ? node : node.hostName();
 			return new Row(it.id(), it.state(), it.startedAt(), it.endedAt(), shown);
 		}).toList();
 	}
