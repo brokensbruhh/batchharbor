@@ -1,0 +1,87 @@
+package io.github.brokensbruhh.batchharbor.autoconfigure;
+
+import javax.sql.DataSource;
+
+import io.github.brokensbruhh.batchharbor.query.BatchTables;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
+import org.springframework.batch.core.configuration.annotation.EnableJdbcJobRepository;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.mock.env.MockEnvironment;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.mockito.Mockito.mock;
+
+class BatchDatabaseTests {
+
+	private final DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+
+	private final MockEnvironment environment = new MockEnvironment().withProperty("spring.batch.jdbc.table-prefix",
+			"BOOT_");
+
+	private final DataSource business = add("businessDatabase");
+
+	private DataSource add(String name) {
+		DataSource dataSource = mock(DataSource.class, name);
+		this.beans.registerSingleton(name, dataSource);
+		return dataSource;
+	}
+
+	private BatchDatabase find(ObjectProvider<DataSource> batchDataSource) {
+		return BatchDatabase.find(this.beans, this.beans.getBeanProvider(DataSource.class), batchDataSource,
+				this.environment);
+	}
+
+	private BatchDatabase find() {
+		return find(new StaticListableBeanFactory().getBeanProvider(DataSource.class));
+	}
+
+	@Test
+	void readsTheAnnotationOfSpringBatch() {
+		DataSource batch = add("batchDatabase");
+		this.beans.registerSingleton("application", new AnnotatedApplication());
+		this.beans.addEmbeddedValueResolver((value) -> value.replace("${prefix}", "APP_"));
+
+		BatchDatabase found = find();
+
+		assertThat(found.dataSource()).isSameAs(batch);
+		assertThat(found.tables().jobExecution()).isEqualTo("APP_JOB_EXECUTION");
+	}
+
+	@Test
+	void otherwiseUsesTheSettingsOfSpringBoot() {
+		assertThat(find().dataSource()).isSameAs(this.business);
+		assertThat(find().tables().jobExecution()).isEqualTo("BOOT_JOB_EXECUTION");
+
+		DataSource batch = add("batchDatabase");
+		StaticListableBeanFactory qualified = new StaticListableBeanFactory();
+		qualified.addBean("batchDatabase", batch);
+		assertThat(find(qualified.getBeanProvider(DataSource.class)).dataSource()).isSameAs(batch);
+	}
+
+	@Test
+	void usesTheDefaultPrefix() {
+		BatchDatabase found = BatchDatabase.find(this.beans, this.beans.getBeanProvider(DataSource.class),
+				new StaticListableBeanFactory().getBeanProvider(DataSource.class), new MockEnvironment());
+		assertThat(found.tables().jobExecution()).isEqualTo(BatchTables.DEFAULT_PREFIX + "JOB_EXECUTION");
+	}
+
+	@Test
+	void asksWhichDatabaseToUse() {
+		add("batchDatabase");
+		assertThatIllegalStateException().isThrownBy(this::find)
+			.withMessageContaining("[businessDatabase, batchDatabase]")
+			.withMessageContaining("@BatchDataSource");
+	}
+
+	@EnableBatchProcessing
+	@EnableJdbcJobRepository(dataSourceRef = "batchDatabase", tablePrefix = "${prefix}")
+	private static final class AnnotatedApplication {
+
+	}
+
+}
