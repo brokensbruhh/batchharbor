@@ -1,0 +1,101 @@
+package io.github.brokensbruhh.batchharbor.observability;
+
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
+import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willReturn;
+import static org.mockito.Mockito.mock;
+
+class BatchHarborMetricsTests {
+
+	private static final Duration TTL = Duration.ofMillis(50);
+
+	private static final Duration PATIENCE = Duration.ofMillis(200);
+
+	private final ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
+
+	private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+
+	private final CountDownLatch connection = new CountDownLatch(1);
+
+	private BatchHarborMetrics metrics;
+
+	private void start(Duration maxAge) {
+		this.metrics = new BatchHarborMetrics(this.queries, mock(NodeRepository.class), null, Duration.ofMinutes(1),
+				new BatchHarborMetrics.Timing(TTL, PATIENCE, maxAge));
+		this.metrics.bindTo(this.registry);
+	}
+
+	@AfterEach
+	void stop() {
+		this.connection.countDown();
+		this.metrics.destroy();
+	}
+
+	private double stuck() {
+		return this.registry.get("batchharbor.executions.stuck").gauge().value();
+	}
+
+	private void occupyAllConnections() throws InterruptedException {
+		given(this.queries.countStuck()).willAnswer((call) -> {
+			this.connection.await();
+			return 7L;
+		});
+		Thread.sleep(TTL.toMillis() * 2);
+	}
+
+	@Test
+	void doesNotWaitForAConnection() throws Exception {
+		given(this.queries.countStuck()).willReturn(2L);
+		start(Duration.ofMinutes(1));
+		assertThat(stuck()).isEqualTo(2);
+		occupyAllConnections();
+
+		long start = System.nanoTime();
+		assertThat(stuck()).as("the last known value").isEqualTo(2);
+		this.registry.get("batchharbor.nodes.alive").gauge().value();
+		stuck();
+		assertThat(Duration.ofNanos(System.nanoTime() - start)).as("all gauges wait once")
+			.isLessThan(PATIENCE.multipliedBy(2));
+
+		this.connection.countDown();
+		await().atMost(Duration.ofSeconds(5)).until(() -> stuck() == 7);
+	}
+
+	@Test
+	void doesNotShowOldValuesForever() throws Exception {
+		given(this.queries.countStuck()).willReturn(2L);
+		start(Duration.ofMillis(400));
+		assertThat(stuck()).isEqualTo(2);
+		occupyAllConnections();
+
+		await().atMost(Duration.ofSeconds(5)).until(() -> Double.isNaN(stuck()));
+	}
+
+	@Test
+	void hasNoValueUntilTheFirstAnswer() throws Exception {
+		start(Duration.ofMinutes(1));
+		occupyAllConnections();
+		assertThat(stuck()).isNaN();
+	}
+
+	@Test
+	void recoversAfterAnError() {
+		given(this.queries.countStuck()).willThrow(new IllegalStateException("db down"));
+		start(Duration.ofMinutes(1));
+		assertThat(stuck()).isNaN();
+
+		willReturn(3L).given(this.queries).countStuck();
+		await().atMost(Duration.ofSeconds(5)).until(() -> stuck() == 3);
+	}
+
+}

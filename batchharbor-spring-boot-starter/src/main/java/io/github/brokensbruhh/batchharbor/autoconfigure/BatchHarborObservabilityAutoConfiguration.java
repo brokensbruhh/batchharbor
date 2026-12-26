@@ -16,6 +16,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.health.autoconfigure.contributor.ConditionalOnEnabledHealthIndicator;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -67,7 +68,9 @@ public class BatchHarborObservabilityAutoConfiguration {
 	@ConditionalOnClass(HealthIndicator.class)
 	static class HealthConfiguration {
 
+		// Not on the class: without spring-boot-health Spring cannot load this condition.
 		@Bean
+		@ConditionalOnEnabledHealthIndicator("batchharbor")
 		@ConditionalOnMissingBean(value = BatchHarborHealthIndicator.class, name = "batchHarborHealthIndicator")
 		BatchHarborHealthIndicator batchHarborHealthIndicator(NodeHeartbeat heartbeat, NodeRepository nodes,
 				ExecutionQueryRepository queries, BatchHarborProperties properties) {

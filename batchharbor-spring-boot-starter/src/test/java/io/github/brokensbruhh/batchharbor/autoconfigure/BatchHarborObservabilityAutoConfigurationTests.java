@@ -31,6 +31,8 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
@@ -247,6 +249,16 @@ class BatchHarborObservabilityAutoConfigurationTests {
 				.hasSingleBean(BatchHarborMetrics.class)
 				.doesNotHaveBean("batchHarborOpenStreams")
 				.hasSingleBean(BatchHarborHealthIndicator.class));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "management.health.batchharbor.enabled=false", "management.health.defaults.enabled=false" })
+	void healthCheckCanBeTurnedOff(String property) {
+		this.runner.run((context) -> assertThat(context).hasSingleBean(BatchHarborHealthIndicator.class));
+		this.runner.withPropertyValues(property)
+			.run((context) -> assertThat(context).hasNotFailed()
+				.doesNotHaveBean(BatchHarborHealthIndicator.class)
+				.hasSingleBean(BatchHarborMetrics.class));
 	}
 
 	@Test
