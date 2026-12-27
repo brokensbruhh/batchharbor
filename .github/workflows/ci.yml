@@ -57,14 +57,15 @@ jobs:
       BOOT: ${{ matrix.boot }}
     steps:
       - uses: actions/checkout@v7
+      # Before setup-java, so that each version has its own cache.
+      - run: |
+          sed -i "/<artifactId>spring-boot-starter-parent</{n;s|<version>.*</version>|<version>$BOOT</version>|}" pom.xml
+          grep -F "<version>$BOOT</version>" pom.xml
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
           cache: maven
-      - run: |
-          sed -i "/<artifactId>spring-boot-starter-parent</{n;s|<version>.*</version>|<version>$BOOT</version>|}" pom.xml
-          grep -F "<version>$BOOT</version>" pom.xml
       - run: sh ./mvnw -B -ntp test -Dsurefire.failIfNoSpecifiedTests=false '-Dtest=!QueryBenchmark'
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -75,6 +76,8 @@ jobs:
             **/target/worker-logs
 
   # Checks javadoc doclint, sources JARs, SpotBugs, and release packaging on every push and PR.
+  # This job is the first to finish, so its downloads become the Maven cache of the others.
+  # They also need Node.js and the test runner, that is why it builds the UI and runs one quick test.
   release-check:
     name: Release check
     runs-on: ubuntu-latest
@@ -86,7 +89,7 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
-      - run: sh ./mvnw -B -ntp verify -Prelease -Dgpg.skip=true -DskipTests -Dskip.npm -Dskip.installnodenpm
+      - run: sh ./mvnw -B -ntp verify -Prelease -Dgpg.skip=true -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SecretMaskerTests
 
   # The whole incident in a real browser, against the demo from compose.yaml.
   browser:
@@ -108,7 +111,9 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: batchharbor-ui/package-lock.json
-      - run: docker compose up --build -d
+      # Maven Central sometimes refuses requests from GitHub for a few minutes.
+      - run: docker compose build || (sleep 120 && docker compose build)
+      - run: docker compose up -d
       - run: npm ci
         working-directory: batchharbor-ui
       - run: curl -fsS -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8080/login
