@@ -6,14 +6,26 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
+import javax.sql.DataSource;
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 class SchemaInitializerTests {
 
@@ -37,12 +49,32 @@ class SchemaInitializerTests {
 						catch (Exception ex) {
 							throw new IllegalStateException(ex);
 						}
-						SchemaInitializer.createTables(dataSource, DatabaseDialect.POSTGRESQL);
+						new SchemaInitializer(dataSource, DatabaseDialect.POSTGRESQL).createTables();
 					}, (task) -> new Thread(task).start()));
 				}
 				CompletableFuture.allOf(all.toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
 				assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM BATCHHARBOR_AUDIT", Integer.class)).isZero();
 			}
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void applicationWithItsOwnRepositoryGetsTheTablesToo(boolean lazy) throws Exception {
+		try (EmbeddedPostgres postgres = EmbeddedPostgres.start()) {
+			DataSource dataSource = postgres.getPostgresDatabase();
+			ApplicationContextRunner runner = new ApplicationContextRunner()
+				.withConfiguration(AutoConfigurations.of(BatchHarborAutoConfiguration.class))
+				.withPropertyValues("batchharbor.schema.initialize=true")
+				.withBean(DataSource.class, () -> dataSource)
+				.withBean(JobRepository.class, () -> mock(JobRepository.class))
+				.withBean(JobOperator.class, () -> mock(JobOperator.class))
+				.withBean(NodeRepository.class, () -> new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL));
+			if (lazy) {
+				runner = runner.withInitializer((context) -> context
+					.addBeanFactoryPostProcessor(new LazyInitializationBeanFactoryPostProcessor()));
+			}
+			runner.run((context) -> assertThat(context.getBean(NodeHeartbeat.class).lastBeatAt()).isNotNull());
 		}
 	}
 

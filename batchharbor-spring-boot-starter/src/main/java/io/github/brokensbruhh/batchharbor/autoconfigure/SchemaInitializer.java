@@ -16,19 +16,25 @@ final class SchemaInitializer {
 
 	private static final int MAX_ATTEMPTS = 10;
 
-	private SchemaInitializer() {
+	private final DataSource dataSource;
+
+	private final DatabaseDialect dialect;
+
+	SchemaInitializer(DataSource dataSource, DatabaseDialect dialect) {
+		this.dataSource = dataSource;
+		this.dialect = dialect;
 	}
 
 	/**
 	 * PostgreSQL fails CREATE TABLE IF NOT EXISTS when another node creates the same table at
 	 * that moment. This can happen again with every next table, so one retry is not enough.
 	 */
-	static void createTables(DataSource dataSource, DatabaseDialect dialect) {
+	void createTables() {
 		ResourceDatabasePopulator schema = new ResourceDatabasePopulator(
-				new ClassPathResource(dialect.schemaLocation()));
+				new ClassPathResource(this.dialect.schemaLocation()));
 		for (int attempt = 1;; attempt++) {
 			try {
-				DatabasePopulatorUtils.execute(schema, dataSource);
+				DatabasePopulatorUtils.execute(schema, this.dataSource);
 				return;
 			}
 			catch (ScriptException ex) {

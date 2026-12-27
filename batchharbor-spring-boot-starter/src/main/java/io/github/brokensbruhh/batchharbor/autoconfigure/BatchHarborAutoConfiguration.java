@@ -33,6 +33,8 @@ import org.springframework.boot.batch.jdbc.autoconfigure.BatchDataSource;
 import org.springframework.boot.batch.jdbc.autoconfigure.BatchJdbcAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.DependsOn;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.env.Environment;
 import org.springframework.util.ClassUtils;
 
@@ -58,13 +60,25 @@ public class BatchHarborAutoConfiguration {
 		return DatabaseDialect.detect(database.dataSource());
 	}
 
+	/**
+	 * A separate bean, because the application may replace any of those that use the tables. Never
+	 * lazy: if they are replaced, nobody asks for this one.
+	 */
 	@Bean
-	@ConditionalOnMissingBean
-	NodeRepository batchHarborNodeRepository(BatchDatabase database, DatabaseDialect dialect,
+	@Lazy(false)
+	SchemaInitializer batchHarborSchemaInitializer(BatchDatabase database, DatabaseDialect dialect,
 			BatchHarborProperties properties) {
+		SchemaInitializer schema = new SchemaInitializer(database.dataSource(), dialect);
 		if (properties.schema().initialize()) {
-			SchemaInitializer.createTables(database.dataSource(), dialect);
+			schema.createTables();
 		}
+		return schema;
+	}
+
+	@Bean
+	@DependsOn("batchHarborSchemaInitializer")
+	@ConditionalOnMissingBean
+	NodeRepository batchHarborNodeRepository(BatchDatabase database, DatabaseDialect dialect) {
 		return new NodeRepository(database.dataSource(), dialect);
 	}
 
