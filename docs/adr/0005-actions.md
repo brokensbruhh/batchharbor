@@ -58,6 +58,12 @@ Spring Batch saves the status before `FINISHED_AT` is set. So a running status t
 
 A check of the job thread was rejected, because threads of a pool stay alive after the job.
 
+`JobEndWatch` also records the node of a running job if `beforeJob` could not, for example because all connections were in use. Without the node the job looks `RUNNING` even after its JVM is gone.
+
+Only one thread at a time writes about a job: a node recorded after the end would erase `FINISHED_AT`. The job does not wait for its turn: if `JobEndWatch` is busy with the node, it records the end too.
+
+A missing table or missing rights are the only errors after which a job is forgotten. In 0.2.2 such jobs were kept and tried again forever.
+
 ## Limitations
 
 - The lock only coordinates BatchHarbor consoles, not external schedulers restarting the same execution at the same millisecond.

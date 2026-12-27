@@ -1,6 +1,8 @@
 package io.github.brokensbruhh.batchharbor.node;
 
 import java.time.Duration;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.jspecify.annotations.Nullable;
 
@@ -15,6 +17,11 @@ final class RunningJob {
 
 	private final boolean restarted;
 
+	/** One thread at a time: a node written after the end would erase the end. */
+	private final Lock writing = new ReentrantLock();
+
+	private volatile boolean nodeRecorded;
+
 	private volatile @Nullable Integer savedVersion;
 
 	private volatile boolean ended;
@@ -23,10 +30,16 @@ final class RunningJob {
 
 	/**
 	 * @param restarted whether BatchHarbor restarted it
+	 * @param nodeRecorded whether the database knows the node of the job
 	 */
-	RunningJob(JobExecution execution, boolean restarted) {
+	RunningJob(JobExecution execution, boolean restarted, boolean nodeRecorded) {
 		this.execution = execution;
 		this.restarted = restarted;
+		this.nodeRecorded = nodeRecorded;
+	}
+
+	long id() {
+		return this.execution.getId();
 	}
 
 	JobExecution execution() {
@@ -35,6 +48,18 @@ final class RunningJob {
 
 	boolean restarted() {
 		return this.restarted;
+	}
+
+	Lock writing() {
+		return this.writing;
+	}
+
+	void nodeRecorded() {
+		this.nodeRecorded = true;
+	}
+
+	boolean isNodeRecorded() {
+		return this.nodeRecorded;
 	}
 
 	/** Spring Batch has saved the end and calls the listeners. */

@@ -12,6 +12,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.listener.JobExecutionListener;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.PermissionDeniedDataAccessException;
+import org.springframework.jdbc.BadSqlGrammarException;
 
 /**
  * Records which node runs a job execution and when that node finished it. A failure here is
@@ -43,18 +45,16 @@ public class NodeTrackingListener implements JobExecutionListener {
 
 	@Override
 	public void beforeJob(JobExecution jobExecution) {
-		bind(jobExecution);
-		this.jobStarts.started(jobExecution);
-	}
-
-	private void bind(JobExecution jobExecution) {
+		boolean nodeRecorded = false;
 		try {
 			this.repository.bind(jobExecution.getId(), this.heartbeat.nodeId());
+			nodeRecorded = true;
 		}
 		catch (RuntimeException ex) {
-			logger.warn("BatchHarbor could not record the node of job execution " + jobExecution.getId() + ": "
-					+ ex.getMessage());
+			logger.warn("BatchHarbor could not record the node of job execution " + jobExecution.getId()
+					+ " and will try again: " + ex.getMessage());
 		}
+		this.jobStarts.started(jobExecution, nodeRecorded);
 	}
 
 	/**
@@ -67,35 +67,76 @@ public class NodeTrackingListener implements JobExecutionListener {
 
 	@Override
 	public void afterJob(JobExecution jobExecution) {
-		if (!recordEnd(jobExecution)) {
-			// Only now, otherwise JobEndWatch could record the same end at the same time.
-			this.jobStarts.ended(jobExecution.getId());
+		RunningJob job = this.jobStarts.find(jobExecution);
+		try {
+			if (recordEnd(job)) {
+				return;
+			}
 		}
+		catch (RuntimeException ex) {
+			logger.warn("BatchHarbor could not record the end of job execution " + job.id() + " and will try again: "
+					+ ex.getMessage());
+		}
+		// Only now, otherwise JobEndWatch could record the same end at the same time.
+		this.jobStarts.ended(job);
 	}
 
 	/**
-	 * Records jobs that are over although afterJob was not called or failed.
+	 * Records what beforeJob and afterJob could not, or were not called for.
 	 * @param patience how long Spring Batch may wait for the database to save the end
 	 */
-	void recordMissedEnds(Duration patience) {
-		for (RunningJob job : this.jobStarts.missedEnds(patience)) {
-			if (recordEnd(job.execution()) && !job.isEndSaved()) {
-				logger.warn("Spring Batch could not save the end of job execution " + job.execution().getId()
-						+ ". Recover it to be able to restart it");
+	void recordMissed(Duration patience) {
+		for (RunningJob job : this.jobStarts.all()) {
+			try {
+				if (job.isOver(patience)) {
+					if (recordEnd(job) && !job.isEndSaved()) {
+						logger.warn("Spring Batch could not save the end of job execution " + job.id()
+								+ ". Recover it to be able to restart it");
+					}
+				}
+				else if (!job.isNodeRecorded()) {
+					write(job, false);
+				}
+			}
+			catch (RuntimeException ex) {
+				logger.debug("BatchHarbor still could not record job execution " + job.id(), ex);
 			}
 		}
 	}
 
-	private boolean recordEnd(JobExecution jobExecution) {
+	/** Returns false if another thread is recording the job at the moment. */
+	private boolean recordEnd(RunningJob job) {
 		try {
-			markFinished(jobExecution, FailureCause.of(jobExecution, this.masker));
-			this.jobStarts.endRecorded(jobExecution.getId());
+			if (!write(job, true)) {
+				return false;
+			}
+		}
+		catch (BadSqlGrammarException | PermissionDeniedDataAccessException ex) {
+			// Another attempt would not help, and such jobs would pile up in memory.
+			logger.warn("BatchHarbor could not record job execution " + job.id()
+					+ ", check that the BATCHHARBOR_* tables exist: " + ex.getMessage());
+		}
+		this.jobStarts.remove(job);
+		return true;
+	}
+
+	/** Does not wait for the other thread: JobEndWatch may be waiting for a connection itself. */
+	private boolean write(RunningJob job, boolean withEnd) {
+		if (!job.writing().tryLock()) {
+			return false;
+		}
+		try {
+			if (!job.isNodeRecorded()) {
+				this.repository.bind(job.id(), this.heartbeat.nodeId());
+				job.nodeRecorded();
+			}
+			if (withEnd) {
+				markFinished(job.execution(), FailureCause.of(job.execution(), this.masker));
+			}
 			return true;
 		}
-		catch (RuntimeException ex) {
-			logger.warn("BatchHarbor could not record the end of job execution " + jobExecution.getId()
-					+ " and will try again: " + ex.getMessage());
-			return false;
+		finally {
+			job.writing().unlock();
 		}
 	}
 

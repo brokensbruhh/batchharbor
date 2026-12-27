@@ -12,8 +12,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.SmartLifecycle;
 
 /**
- * Records the end of jobs when {@link NodeTrackingListener#afterJob} could not do it. Spring
- * Batch does not call afterJob if it fails to save the end of the job.
+ * Records the node and the end of jobs when {@link NodeTrackingListener} could not do it in time.
+ * Spring Batch does not call afterJob if it fails to save the end of the job.
  */
 public class JobEndWatch implements SmartLifecycle {
 
@@ -53,11 +53,11 @@ public class JobEndWatch implements SmartLifecycle {
 
 	private void check() {
 		try {
-			this.listener.recordMissedEnds(this.patience);
+			this.listener.recordMissed(this.patience);
 		}
 		catch (Throwable ex) {
 			// Any uncaught throwable cancels the scheduled task.
-			logger.warn("BatchHarbor could not check for ended jobs: " + ex);
+			logger.warn("BatchHarbor could not check the jobs of this node: " + ex);
 		}
 	}
 
