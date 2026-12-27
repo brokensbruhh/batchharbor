@@ -9,6 +9,8 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.BDDMockito.given;
@@ -31,7 +33,7 @@ class BatchHarborMetricsTests {
 
 	private void start(Duration maxAge) {
 		this.metrics = new BatchHarborMetrics(this.queries, mock(NodeRepository.class), null, Duration.ofMinutes(1),
-				new BatchHarborMetrics.Timing(TTL, PATIENCE, maxAge));
+				new CachedQuery.Timing(TTL, PATIENCE, maxAge));
 		this.metrics.bindTo(this.registry);
 	}
 
@@ -78,6 +80,18 @@ class BatchHarborMetricsTests {
 		assertThat(stuck()).isEqualTo(2);
 		occupyAllConnections();
 
+		await().atMost(Duration.ofSeconds(5)).until(() -> Double.isNaN(stuck()));
+	}
+
+	@Test
+	void showsTheLastValueAfterThePoolHasGivenUp() throws Exception {
+		given(this.queries.countStuck()).willReturn(2L)
+			.willThrow(new CannotGetJdbcConnectionException("timed out"));
+		start(Duration.ofSeconds(2));
+		assertThat(stuck()).isEqualTo(2);
+		Thread.sleep(TTL.toMillis() * 2);
+
+		assertThat(stuck()).isEqualTo(2);
 		await().atMost(Duration.ofSeconds(5)).until(() -> Double.isNaN(stuck()));
 	}
 

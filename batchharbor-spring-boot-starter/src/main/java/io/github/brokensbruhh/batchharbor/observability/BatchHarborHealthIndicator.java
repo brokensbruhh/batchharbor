@@ -7,33 +7,50 @@ import java.time.Instant;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
+import org.jspecify.annotations.Nullable;
 
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 
 /**
  * Reports whether this node's BatchHarbor heartbeat and metadata queries are healthy.
  * Stuck executions on other nodes are reported in details without marking this node down.
  */
-public class BatchHarborHealthIndicator implements HealthIndicator {
+public class BatchHarborHealthIndicator implements HealthIndicator, DisposableBean {
+
+	/** Kubernetes gives a probe one second by default. */
+	private static final CachedQuery.Timing TIMING = new CachedQuery.Timing(Duration.ZERO, Duration.ofMillis(500),
+			Duration.ofMinutes(1));
+
+	private static final String UNAVAILABLE = "unavailable";
 
 	private final NodeHeartbeat heartbeat;
-
-	private final NodeRepository nodes;
-
-	private final ExecutionQueryRepository queries;
 
 	private final Duration staleAfter;
 
 	private final Clock clock;
 
+	private final CachedQuery<Counts> counts;
+
 	public BatchHarborHealthIndicator(NodeHeartbeat heartbeat, NodeRepository nodes, ExecutionQueryRepository queries,
 			Duration staleAfter, Clock clock) {
 		this.heartbeat = heartbeat;
-		this.nodes = nodes;
-		this.queries = queries;
 		this.staleAfter = staleAfter;
 		this.clock = clock;
+		this.counts = new CachedQuery<>("batchharbor-health", () -> count(nodes, queries, staleAfter), TIMING);
+	}
+
+	private static Counts count(NodeRepository nodes, ExecutionQueryRepository queries, Duration staleAfter) {
+		long liveNodes = nodes.countLiveNodes(staleAfter);
+		try {
+			return new Counts(liveNodes, queries.countStuck());
+		}
+		catch (RuntimeException ex) {
+			// Stuck count is informational; a slow or locked job table should not fail pod probes.
+			return new Counts(liveNodes, null);
+		}
 	}
 
 	@Override
@@ -43,12 +60,13 @@ public class BatchHarborHealthIndicator implements HealthIndicator {
 		String lastError = this.heartbeat.lastError();
 		boolean stale = this.heartbeat.isRunning()
 				&& (lastBeatAt == null || Duration.between(lastBeatAt, now).compareTo(this.staleAfter) > 0);
-		long liveNodes;
-		try {
-			liveNodes = this.nodes.countLiveNodes(this.staleAfter);
-		}
-		catch (RuntimeException ex) {
-			Health.Builder down = Health.down(ex).withDetail("nodeId", this.heartbeat.nodeId());
+		CachedQuery.Answer<Counts> answer = this.counts.get();
+		Throwable error = answer.error();
+		// If the heartbeat gets through, the database works, and the pool is just busy.
+		boolean busyPool = error instanceof CannotGetJdbcConnectionException && this.heartbeat.isRunning() && !stale
+				&& lastError == null;
+		if (error != null && !busyPool) {
+			Health.Builder down = Health.down(error).withDetail("nodeId", this.heartbeat.nodeId());
 			if (lastBeatAt != null) {
 				down.withDetail("lastHeartbeatAt", lastBeatAt.toString());
 			}
@@ -58,15 +76,11 @@ public class BatchHarborHealthIndicator implements HealthIndicator {
 			return down.build();
 		}
 		Health.Builder builder = stale ? Health.down() : Health.up();
-		builder.withDetail("nodeId", this.heartbeat.nodeId()).withDetail("liveNodes", liveNodes);
-		try {
-			long stuckExecutions = this.queries.countStuck();
-			builder.withDetail("stuckExecutions", stuckExecutions);
-		}
-		catch (RuntimeException ex) {
-			// Stuck count is informational; a slow or locked job table should not fail pod probes.
-			builder.withDetail("stuckExecutions", "unavailable");
-		}
+		Counts counts = answer.value();
+		builder.withDetail("nodeId", this.heartbeat.nodeId())
+			.withDetail("liveNodes", (counts != null) ? counts.liveNodes() : UNAVAILABLE)
+			.withDetail("stuckExecutions",
+					(counts != null && counts.stuckExecutions() != null) ? counts.stuckExecutions() : UNAVAILABLE);
 		if (lastBeatAt != null) {
 			builder.withDetail("lastHeartbeatAt", lastBeatAt.toString());
 		}
@@ -77,6 +91,14 @@ public class BatchHarborHealthIndicator implements HealthIndicator {
 			builder.withDetail("error", "Heartbeat is stale");
 		}
 		return builder.build();
+	}
+
+	@Override
+	public void destroy() {
+		this.counts.close();
+	}
+
+	private record Counts(long liveNodes, @Nullable Long stuckExecutions) {
 	}
 
 }
