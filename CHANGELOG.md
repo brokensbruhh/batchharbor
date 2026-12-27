@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-27
+
 ### Fixed
 - Without the `BATCHHARBOR_*` tables, or without rights to them, 0.2.2 kept every finished job in memory and wrote a warning about each one every `heartbeat.interval`. Now such a job gets one warning when it starts and one when it ends.
 - If there is no free database connection when a job starts, its node is recorded a little later. Before, such a job stayed `RUNNING` after its node died, and its end and failure cause were lost.
@@ -96,7 +98,8 @@ Initial release:
 - `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
 - `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.
 
-[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brokensbruhh/batchharbor/compare/v0.1.0...v0.2.0
