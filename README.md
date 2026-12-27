@@ -145,6 +145,8 @@ max(batchharbor_executions_stuck) > 0
 
 With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` if this node cannot send its heartbeat or read the database. Stuck executions appear in the details and do not change the status. `management.health.batchharbor.enabled=false` turns it off.
 
+If all connections of the pool are in use, it answers in half a second with the last known numbers and stays `UP` as long as the heartbeat gets through. The `db` check of Spring Boot does wait for a connection.
+
 ## Security
 
 - Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.

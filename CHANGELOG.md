@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- Without the `BATCHHARBOR_*` tables, or without rights to them, 0.2.2 kept every finished job in memory and wrote a warning about each one every `heartbeat.interval`. Now such a job gets one warning when it starts and one when it ends.
+- If there is no free database connection when a job starts, its node is recorded a little later. Before, such a job stayed `RUNNING` after its node died, and its end and failure cause were lost.
+- The health check no longer waits until the connection pool gives up. When all connections are in use, it answers in half a second with the last known numbers and stays `UP` as long as the heartbeat gets through.
+- Metrics show the last known values for a whole minute, as documented, even if the connection pool gives up earlier.
+- `batchharbor.schema.initialize=true` creates the tables even if the application has its own `NodeRepository` bean.
+
 ## [0.2.2] - 2026-12-26
 
 ### Fixed

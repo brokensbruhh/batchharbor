@@ -160,10 +160,28 @@ class NodeRepositoryTests {
 		assertThat(this.repository.findFailureCause(4L)).isEmpty();
 	}
 
+	/** Spring Batch could not save that the job started, so it did not call beforeJob. */
+	@Test
+	void recordsTheEndOfAJobThatCouldNotStart() {
+		JobExecution execution = new JobExecution(5L, new JobInstance(5L, "job"), new JobParameters());
+		execution.setStatus(BatchStatus.FAILED);
+		execution.addFailureException(new IllegalStateException("connection refused"));
+
+		listener(this.repository).afterJob(execution);
+
+		assertThat(this.repository.findNodeId(5L)).isPresent();
+		assertThat(this.repository.isFinished(5L)).isTrue();
+		assertThat(this.repository.findFailureCause(5L)).hasValue("IllegalStateException: connection refused");
+	}
+
+	private static NodeTrackingListener listener(NodeRepository nodes) {
+		return new NodeTrackingListener(nodes, new NodeHeartbeat(nodes, Duration.ofSeconds(30)), new JobStarts(),
+				new SecretMasker(List.of()));
+	}
+
 	private static void runAndFail(NodeRepository nodes, long id, String message) {
 		JobExecution execution = new JobExecution(id, new JobInstance(id, "job"), new JobParameters());
-		NodeTrackingListener listener = new NodeTrackingListener(nodes, new NodeHeartbeat(nodes, Duration.ofSeconds(30)),
-				new JobStarts(), new SecretMasker(List.of()));
+		NodeTrackingListener listener = listener(nodes);
 		listener.beforeJob(execution);
 		execution.setStatus(BatchStatus.FAILED);
 		execution.addFailureException(new IllegalStateException(message));

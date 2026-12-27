@@ -1,7 +1,7 @@
 package io.github.brokensbruhh.batchharbor.node;
 
-import java.time.Duration;
-import java.util.List;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,9 +37,9 @@ public class JobStarts {
 			.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, (it) -> it.getValue().restarted()));
 	}
 
-	void started(JobExecution jobExecution) {
+	void started(JobExecution jobExecution, boolean nodeRecorded) {
 		CompletableFuture<Long> start = this.expected.remove(jobExecution.getJobInstance().getId());
-		this.running.put(jobExecution.getId(), new RunningJob(jobExecution, start != null));
+		this.running.put(jobExecution.getId(), new RunningJob(jobExecution, start != null, nodeRecorded));
 		if (start != null) {
 			start.complete(jobExecution.getId());
 		}
@@ -52,20 +52,28 @@ public class JobStarts {
 		}
 	}
 
-	/** Nobody waits for the job any more, but its end still has to be recorded. */
-	void ended(long jobExecutionId) {
-		RunningJob job = this.running.get(jobExecutionId);
-		if (job != null) {
-			job.ended();
+	/** Spring Batch skips beforeJob, but not afterJob, if it could not save the start of the job. */
+	RunningJob find(JobExecution jobExecution) {
+		RunningJob job = this.running.get(jobExecution.getId());
+		if (job == null) {
+			job = new RunningJob(jobExecution, false, false);
+			job.endSaved();
 		}
+		return job;
 	}
 
-	void endRecorded(long jobExecutionId) {
-		this.running.remove(jobExecutionId);
+	/** Nobody waits for the job any more, but its end still has to be recorded. */
+	void ended(RunningJob job) {
+		job.ended();
+		this.running.put(job.id(), job);
 	}
 
-	List<RunningJob> missedEnds(Duration patience) {
-		return this.running.values().stream().filter((it) -> it.isOver(patience)).toList();
+	void remove(RunningJob job) {
+		this.running.remove(job.id(), job);
+	}
+
+	Collection<RunningJob> all() {
+		return Collections.unmodifiableCollection(this.running.values());
 	}
 
 }

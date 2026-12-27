@@ -1,8 +1,13 @@
 package io.github.brokensbruhh.batchharbor.demo;
 
 import java.io.IOException;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import io.github.brokensbruhh.batchharbor.action.ActionRecord;
 import io.github.brokensbruhh.batchharbor.action.ActionRequest;
@@ -30,10 +35,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatException;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.awaitility.Awaitility.await;
 
 /**
- * The job ends, but Spring Batch cannot save that, and its node stays alive.
+ * The database refuses to save that a job starts or ends, and the node of the job stays alive.
  */
 class LostJobEndTests {
 
@@ -50,6 +56,7 @@ class LostJobEndTests {
 		postgres = EmbeddedPostgres.start();
 		admin = new JdbcTemplate(postgres.getPostgresDatabase());
 		admin.execute("CREATE DATABASE app");
+		admin.execute("ALTER DATABASE app SET lock_timeout = '500ms'");
 		application = new SpringApplicationBuilder(DemoApplication.class).web(WebApplicationType.NONE)
 			.run("--spring.datasource.username=postgres", "--spring.datasource.password=postgres",
 					"--spring.datasource.url=" + postgres.getJdbcUrl("postgres", "app"),
@@ -93,6 +100,47 @@ class LostJobEndTests {
 		recoverAndRestart();
 	}
 
+	@Test
+	void tableIsLockedWhenTheJobStarts() throws Exception {
+		CountDownLatch working = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		ProbeJob.work = () -> {
+			working.countDown();
+			waitFor(release);
+		};
+		CompletableFuture<Void> job;
+		try (Connection other = postgres.getDatabase("postgres", "app").getConnection();
+				Statement statement = other.createStatement()) {
+			other.setAutoCommit(false);
+			statement.execute("LOCK TABLE BATCHHARBOR_EXECUTION_NODE");
+			job = CompletableFuture.runAsync(() -> assertThatNoException().isThrownBy(LostJobEndTests::launch));
+			waitFor(working);
+		}
+
+		NodeRepository nodes = application.getBean(NodeRepository.class);
+		long id = lastExecution();
+		await().atMost(TIMEOUT).until(() -> nodes.liveness(id, Duration.ofSeconds(2)) == NodeLiveness.ALIVE);
+		assertThat(nodes.isFinished(id)).isFalse();
+
+		release.countDown();
+		job.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+		assertThat(nodes.isFinished(id)).isTrue();
+	}
+
+	private static void waitFor(CountDownLatch latch) {
+		try {
+			assertThat(latch.await(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+		}
+		catch (InterruptedException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	private static long lastExecution() {
+		return application.getBean(JdbcTemplate.class)
+			.queryForObject("SELECT MAX(JOB_EXECUTION_ID) FROM BATCH_JOB_EXECUTION", Long.class);
+	}
+
 	private static void launch() throws Exception {
 		application.getBean(JobOperator.class)
 			.start(application.getBean("probe", Job.class),
@@ -105,7 +153,7 @@ class LostJobEndTests {
 		NodeRepository nodes = application.getBean(NodeRepository.class);
 		JdbcTemplate jdbc = application.getBean(JdbcTemplate.class);
 		await().atMost(TIMEOUT).ignoreExceptions().until(() -> jdbc.queryForObject("SELECT 1", Integer.class) == 1);
-		long id = jdbc.queryForObject("SELECT MAX(JOB_EXECUTION_ID) FROM BATCH_JOB_EXECUTION", Long.class);
+		long id = lastExecution();
 		// The node may look dead for a moment, so the state alone is not enough.
 		await().atMost(TIMEOUT).until(() -> queries.findExecution(id).orElseThrow().summary().endedAt() != null);
 		assertThat(queries.countStuck()).isEqualTo(1);
