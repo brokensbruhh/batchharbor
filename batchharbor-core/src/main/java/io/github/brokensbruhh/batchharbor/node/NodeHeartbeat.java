@@ -14,7 +14,9 @@ import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.context.SmartLifecycle;
-import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.transaction.TransactionException;
 
 /**
  * Tells other nodes that this JVM is alive. Starts before anything else in the context and
@@ -50,7 +52,7 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	/**
 	 * @param staleAfter silence after which a node is considered dead
-	 * @param fallback used when the repository cannot get a connection
+	 * @param fallback used when the repository gets no connection or a broken one
 	 */
 	public NodeHeartbeat(NodeRepository repository, Duration interval, Duration staleAfter,
 			@Nullable Fallback fallback) {
@@ -124,13 +126,13 @@ public class NodeHeartbeat implements SmartLifecycle {
 		try {
 			this.repository.heartbeat(this.nodeId, this.hostName);
 		}
-		catch (CannotCreateTransactionException ex) {
-			// stop() interrupts a thread that waits for a connection.
+		catch (TransactionException | DataAccessResourceFailureException | RecoverableDataAccessException ex) {
+			// There is no connection, or it broke. stop() interrupts a thread that waits for one.
 			if (this.fallback == null || Thread.currentThread().isInterrupted()
 					|| !this.fallback.heartbeat(this.nodeId, this.hostName)) {
 				throw ex;
 			}
-			logger.warn("BatchHarbor got no connection from the pool and sent the heartbeat over a direct one: "
+			logger.warn("BatchHarbor could not use the connection pool and sent the heartbeat over a direct connection: "
 					+ ex.getMostSpecificCause().getMessage());
 		}
 	}

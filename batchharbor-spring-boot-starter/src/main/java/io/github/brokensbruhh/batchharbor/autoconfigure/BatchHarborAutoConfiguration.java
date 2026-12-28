@@ -1,6 +1,7 @@
 package io.github.brokensbruhh.batchharbor.autoconfigure;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.ZoneId;
 
 import javax.sql.DataSource;
@@ -82,8 +83,10 @@ public class BatchHarborAutoConfiguration {
 	@Bean
 	@DependsOn("batchHarborSchemaInitializer")
 	@ConditionalOnMissingBean
-	NodeRepository batchHarborNodeRepository(BatchDatabase database, DatabaseDialect dialect) {
-		return new NodeRepository(database.dataSource(), dialect, database.ownTables());
+	NodeRepository batchHarborNodeRepository(BatchDatabase database, DatabaseDialect dialect,
+			BatchHarborProperties properties) {
+		Duration queryTimeout = properties.heartbeat().queryTimeout();
+		return new NodeRepository(database.dataSource(queryTimeout), dialect, database.ownTables(), queryTimeout);
 	}
 
 	@Bean
@@ -91,8 +94,8 @@ public class BatchHarborAutoConfiguration {
 	ExecutionQueryRepository batchHarborExecutionQueryRepository(BatchDatabase database, DatabaseDialect dialect,
 			NodeHeartbeat heartbeat, BatchHarborProperties properties) {
 		ZoneId timeZone = (properties.timeZone() != null) ? properties.timeZone() : ZoneId.systemDefault();
-		return new ExecutionQueryRepository(database.dataSource(), dialect, database.tables(), database.ownTables(),
-				timeZone, heartbeat, Clock.systemUTC());
+		return new ExecutionQueryRepository(database.dataSource(ExecutionQueryRepository.QUERY_TIMEOUT), dialect,
+				database.tables(), database.ownTables(), timeZone, heartbeat, Clock.systemUTC());
 	}
 
 	@Bean
@@ -103,7 +106,8 @@ public class BatchHarborAutoConfiguration {
 		if (!ClassUtils.isPresent("com.zaxxer.hikari.HikariDataSource", getClass().getClassLoader())) {
 			return new NodeHeartbeat(repository, settings.interval(), settings.staleAfter());
 		}
-		DirectHeartbeat fallback = new DirectHeartbeat(database.dataSource(), dialect, database.ownTables());
+		DirectHeartbeat fallback = new DirectHeartbeat(database.dataSource(), dialect, database.ownTables(),
+				settings.queryTimeout());
 		fallback.checkTimeouts(settings.interval(), settings.staleAfter());
 		return new NodeHeartbeat(repository, settings.interval(), settings.staleAfter(), fallback);
 	}
@@ -142,7 +146,8 @@ public class BatchHarborAutoConfiguration {
 	@Bean
 	@ConditionalOnMissingBean
 	AuditRepository batchHarborAuditRepository(BatchDatabase database, DatabaseDialect dialect, SecretMasker masker) {
-		return new AuditRepository(database.dataSource(), dialect, database.ownTables(), masker);
+		return new AuditRepository(database.dataSource(ExecutionQueryRepository.QUERY_TIMEOUT), dialect,
+				database.ownTables(), masker);
 	}
 
 	@Bean
@@ -167,8 +172,8 @@ public class BatchHarborAutoConfiguration {
 	@ConditionalOnMissingBean
 	@ConditionalOnProperty(prefix = "batchharbor.cleanup", name = "enabled", matchIfMissing = true)
 	NodeCleanup batchHarborNodeCleanup(BatchDatabase database, DatabaseDialect dialect, BatchHarborProperties properties) {
-		return new NodeCleanup(database.dataSource(), dialect, database.tables(), database.ownTables(),
-				properties.cleanup().retention());
+		return new NodeCleanup(database.dataSource(NodeCleanup.QUERY_TIMEOUT), dialect, database.tables(),
+				database.ownTables(), properties.cleanup().retention());
 	}
 
 	private static @Nullable Job findJob(String name, ObjectProvider<JobRegistry> jobRegistry,

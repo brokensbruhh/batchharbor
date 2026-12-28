@@ -18,7 +18,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.boot.jdbc.DataSourceUnwrapper;
 
 /**
- * Sends a heartbeat when all connections of a HikariCP pool are in use. Opens one connection
+ * Sends a heartbeat when a HikariCP pool has no connection that works. Opens one connection
  * with the current settings of the pool and closes it after the update.
  */
 final class DirectHeartbeat implements NodeHeartbeat.Fallback {
@@ -31,27 +31,32 @@ final class DirectHeartbeat implements NodeHeartbeat.Fallback {
 
 	private final BatchHarborTables tables;
 
-	DirectHeartbeat(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables) {
+	private final Duration queryTimeout;
+
+	DirectHeartbeat(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables, Duration queryTimeout) {
 		this.dataSource = dataSource;
 		this.dialect = dialect;
 		this.tables = tables;
+		this.queryTimeout = queryTimeout;
 	}
 
 	@Override
 	public boolean heartbeat(String nodeId, String hostName) {
-		HikariDataSource pool = pool();
+		HikariDataSource pool = findPool(this.dataSource);
 		if (pool == null) {
 			return false;
 		}
 		try (HikariDataSource direct = new HikariDataSource(singleConnection(pool))) {
-			new NodeRepository(direct, this.dialect, this.tables).heartbeat(nodeId, hostName);
+			new NodeRepository(NetworkTimeoutDataSource.wrap(direct, this.queryTimeout), this.dialect, this.tables,
+					this.queryTimeout)
+				.heartbeat(nodeId, hostName);
 		}
 		return true;
 	}
 
 	/** The heartbeat is late by the time spent waiting for the pool. */
 	void checkTimeouts(Duration interval, Duration staleAfter) {
-		HikariDataSource pool = pool();
+		HikariDataSource pool = findPool(this.dataSource);
 		if (pool == null) {
 			return;
 		}
@@ -63,8 +68,8 @@ final class DirectHeartbeat implements NodeHeartbeat.Fallback {
 		}
 	}
 
-	private @Nullable HikariDataSource pool() {
-		return DataSourceUnwrapper.unwrap(this.dataSource, HikariConfigMXBean.class, HikariDataSource.class);
+	static @Nullable HikariDataSource findPool(DataSource dataSource) {
+		return DataSourceUnwrapper.unwrap(dataSource, HikariConfigMXBean.class, HikariDataSource.class);
 	}
 
 	private static HikariConfig singleConnection(HikariDataSource pool) {

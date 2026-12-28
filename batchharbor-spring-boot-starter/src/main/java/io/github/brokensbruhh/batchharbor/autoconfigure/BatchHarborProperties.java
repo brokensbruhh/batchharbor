@@ -66,6 +66,11 @@ public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @Defa
 			}
 		}
 
+		/** A heartbeat that hangs has to fail and be sent again before the node looks dead. */
+		Duration queryTimeout() {
+			return Duration.ofSeconds(Math.max(1, Math.min(10, this.staleAfter.toSeconds() / 6)));
+		}
+
 	}
 
 	/**

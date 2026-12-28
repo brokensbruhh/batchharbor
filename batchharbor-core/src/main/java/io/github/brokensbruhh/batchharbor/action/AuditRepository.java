@@ -14,9 +14,11 @@ import javax.sql.DataSource;
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import io.github.brokensbruhh.batchharbor.query.Page;
 import org.jspecify.annotations.Nullable;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.jdbc.support.KeyHolder;
@@ -45,7 +47,9 @@ public class AuditRepository {
 
 	public AuditRepository(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables,
 			SecretMasker masker) {
-		this.jdbc = JdbcClient.create(dataSource);
+		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+		jdbcTemplate.setQueryTimeout((int) ExecutionQueryRepository.QUERY_TIMEOUT.toSeconds());
+		this.jdbc = JdbcClient.create(jdbcTemplate);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.utcNow = dialect.utcNow();
 		this.table = tables.audit();

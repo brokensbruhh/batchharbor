@@ -45,7 +45,8 @@ public class ExecutionQueryRepository {
 	/** A job that a scheduler restarts every minute collects thousands of them. */
 	static final int MAX_ATTEMPTS = 50;
 
-	private static final int QUERY_TIMEOUT_SECONDS = 10;
+	/** After this time the database cancels a query of the console. */
+	public static final Duration QUERY_TIMEOUT = Duration.ofSeconds(10);
 
 	private final JdbcClient jdbc;
 
@@ -76,12 +77,12 @@ public class ExecutionQueryRepository {
 	public ExecutionQueryRepository(DataSource dataSource, DatabaseDialect dialect, BatchTables tables,
 			BatchHarborTables ownTables, ZoneId batchTimeZone, NodeHeartbeat heartbeat, Clock clock) {
 		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
-		jdbcTemplate.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+		jdbcTemplate.setQueryTimeout((int) QUERY_TIMEOUT.toSeconds());
 		this.jdbc = JdbcClient.create(jdbcTemplate);
 		this.snapshot = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
 		this.snapshot.setReadOnly(true);
-		this.snapshot.setTimeout(QUERY_TIMEOUT_SECONDS);
+		this.snapshot.setTimeout((int) QUERY_TIMEOUT.toSeconds());
 		this.tables = tables;
 		this.ownTables = ownTables;
 		this.batchTimeZone = batchTimeZone;

@@ -7,16 +7,21 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.RecoverableDataAccessException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.TransactionSystemException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 
 class NodeHeartbeatTests {
@@ -42,10 +47,11 @@ class NodeHeartbeatTests {
 		assertThat(this.direct).isEmpty();
 	}
 
-	@Test
-	void connectsDirectlyWhenThePoolHasNoConnection() {
-		willThrow(new CannotCreateTransactionException("timed out")).given(this.repository)
-			.heartbeat(anyString(), anyString());
+	@ParameterizedTest
+	@ValueSource(classes = { CannotCreateTransactionException.class, DataAccessResourceFailureException.class,
+			RecoverableDataAccessException.class, TransactionSystemException.class })
+	void connectsDirectlyWhenThePoolHasNoWorkingConnection(Class<? extends RuntimeException> reason) {
+		willThrow(mock(reason, CALLS_REAL_METHODS)).given(this.repository).heartbeat(anyString(), anyString());
 
 		NodeHeartbeat heartbeat = beatOnce(true);
 

@@ -9,6 +9,7 @@ import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -28,7 +29,17 @@ public class NodeRepository {
 	private final BatchHarborTables tables;
 
 	public NodeRepository(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables) {
-		this.jdbc = JdbcClient.create(dataSource);
+		this(dataSource, dialect, tables, Duration.ofSeconds(10));
+	}
+
+	/**
+	 * @param queryTimeout when to cancel a query, at least a second
+	 */
+	public NodeRepository(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables,
+			Duration queryTimeout) {
+		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+		jdbcTemplate.setQueryTimeout((int) queryTimeout.toSeconds());
+		this.jdbc = JdbcClient.create(jdbcTemplate);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.dialect = dialect;
 		this.tables = tables;

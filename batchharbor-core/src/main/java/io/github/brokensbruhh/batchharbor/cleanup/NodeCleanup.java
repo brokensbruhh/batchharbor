@@ -15,6 +15,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
 import org.springframework.context.SmartLifecycle;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,6 +27,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class NodeCleanup implements SmartLifecycle {
 
 	private static final Log logger = LogFactory.getLog(NodeCleanup.class);
+
+	/** Without an index the query for the orphans reads the whole table. */
+	public static final Duration QUERY_TIMEOUT = Duration.ofMinutes(10);
 
 	private static final int BATCH_SIZE = 1000;
 
@@ -53,7 +57,9 @@ public class NodeCleanup implements SmartLifecycle {
 	 */
 	public NodeCleanup(DataSource dataSource, DatabaseDialect dialect, BatchTables batch, BatchHarborTables tables,
 			Duration retention) {
-		this.jdbc = JdbcClient.create(dataSource);
+		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+		jdbcTemplate.setQueryTimeout((int) QUERY_TIMEOUT.toSeconds());
+		this.jdbc = JdbcClient.create(jdbcTemplate);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		String cutoff = dialect.utcNow() + " - INTERVAL '" + retention.toSeconds() + "' SECOND";
 		String node = tables.node();
