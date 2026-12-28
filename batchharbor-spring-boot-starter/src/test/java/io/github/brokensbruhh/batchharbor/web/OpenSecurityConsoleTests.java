@@ -25,8 +25,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** An application that has Spring Security, but lets everybody in and turns its protection off. */
-@TestPropertySource(properties = "batchharbor.actions.enabled=true")
+/** An application that has Spring Security with its own roles, but lets everybody in and turns its protection off. */
+@TestPropertySource(properties = { "batchharbor.actions.enabled=true", "batchharbor.viewer-role=SUPPORT",
+		"batchharbor.actions.role=ONCALL" })
 class OpenSecurityConsoleTests extends AbstractConsoleTests {
 
 	private final ConsoleClient anonymous;
@@ -40,6 +41,15 @@ class OpenSecurityConsoleTests extends AbstractConsoleTests {
 		PlainApplicationConsoleTests.assertProblem(this.anonymous.get("/executions"), 403);
 		PlainApplicationConsoleTests.assertProblem(this.anonymous.get("/audit"), 403);
 		assertThat(this.anonymous.json("/session").get("user").isNull()).isTrue();
+	}
+
+	@Test
+	void takesTheNamesOfTheRolesFromTheSettings() throws Exception {
+		ConsoleClient viewer = this.anonymous.as("viewer");
+		assertThat(viewer.get("/executions").statusCode()).isEqualTo(200);
+		assertThat(viewer.json("/session").get("denial").asString()).isEqualTo("Actions require the role ONCALL");
+		assertThat(this.anonymous.as("operator").json("/session").get("canAct").asBoolean()).isTrue();
+		PlainApplicationConsoleTests.assertProblem(this.anonymous.as("stranger").get("/executions"), 403);
 	}
 
 	/** An operator has signed in and opened a page of another site in the same browser. */
@@ -96,7 +106,9 @@ class OpenSecurityConsoleTests extends AbstractConsoleTests {
 		@Bean
 		UserDetailsService users() {
 			return new InMemoryUserDetailsManager(
-					User.withUsername("operator").password("{noop}operator").roles("BATCHHARBOR_OPERATOR").build());
+					User.withUsername("operator").password("{noop}operator").roles("ONCALL").build(),
+					User.withUsername("viewer").password("{noop}viewer").roles("SUPPORT").build(),
+					User.withUsername("stranger").password("{noop}stranger").roles("BATCHHARBOR_OPERATOR").build());
 		}
 
 	}
