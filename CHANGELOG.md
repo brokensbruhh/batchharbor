@@ -5,6 +5,10 @@
 ### Added
 - After an ordinary failure the restart dialog names the tasklet steps that will start again from the beginning. For a partitioned step it also tells how many partitions.
 - Every page says at the bottom which time zone its times are in. Runs older than half a year show the year.
+- `batchharbor.schema.table-prefix` sets the prefix of the BatchHarbor tables.
+
+### Changed
+- The `BATCHHARBOR_*` tables now have the schema and the prefix of the Spring Batch tables, so two applications in one database no longer mix up their executions. With the default prefix `BATCH_` nothing changes. With another one, choose before the update: set `batchharbor.schema.table-prefix=BATCHHARBOR_` to keep the old tables, or stop the application and rename them, for example to `ORDERS_BATCHHARBOR_NODE`, `ORDERS_BATCHHARBOR_EXECUTION_NODE` and `ORDERS_BATCHHARBOR_AUDIT`. If you do neither, BatchHarbor does not see the old tables and warns about it when the application starts.
 
 ### Fixed
 - Restart asks for confirmation if the node died in the middle of a tasklet. After Recover it used to repeat all the work without a warning.

@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.query.BatchTables;
 import org.apache.commons.logging.Log;
@@ -43,34 +44,37 @@ public class NodeCleanup implements SmartLifecycle {
 
 	private final String deleteNodes;
 
+	private final String deleteLinks;
+
 	private volatile ScheduledExecutorService scheduler;
 
 	/**
 	 * @param retention minimum age after the node's last heartbeat before pruning
 	 */
-	public NodeCleanup(DataSource dataSource, DatabaseDialect dialect, BatchTables tables, Duration retention) {
+	public NodeCleanup(DataSource dataSource, DatabaseDialect dialect, BatchTables batch, BatchHarborTables tables,
+			Duration retention) {
 		this.jdbc = JdbcClient.create(dataSource);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		String cutoff = dialect.utcNow() + " - INTERVAL '" + retention.toSeconds() + "' SECOND";
-		this.orphans = "SELECT x.JOB_EXECUTION_ID FROM BATCHHARBOR_EXECUTION_NODE x "
-				+ "LEFT JOIN BATCHHARBOR_NODE n ON n.NODE_ID = x.NODE_ID LEFT JOIN " + tables.jobExecution()
+		String node = tables.node();
+		this.orphans = "SELECT x.JOB_EXECUTION_ID FROM " + tables.executionNode() + " x LEFT JOIN " + node
+				+ " n ON n.NODE_ID = x.NODE_ID LEFT JOIN " + batch.jobExecution()
 				+ " e ON e.JOB_EXECUTION_ID = x.JOB_EXECUTION_ID WHERE e.JOB_EXECUTION_ID IS NULL AND (x.FINISHED_AT < "
 				+ cutoff + " OR n.HEARTBEAT_AT < " + cutoff + ") ORDER BY x.JOB_EXECUTION_ID LIMIT " + BATCH_SIZE;
 		// An unfinished action locks its execution until its node is known to be dead, so that
 		// node has to stay.
-		String unused = "BATCHHARBOR_NODE.HEARTBEAT_AT < " + cutoff
-				+ " AND NOT EXISTS (SELECT 1 FROM BATCHHARBOR_EXECUTION_NODE x WHERE x.NODE_ID = BATCHHARBOR_NODE.NODE_ID)"
-				+ " AND NOT EXISTS (SELECT 1 FROM BATCHHARBOR_AUDIT a WHERE a.NODE_ID = BATCHHARBOR_NODE.NODE_ID"
-				+ " AND a.ACTIVE_EXECUTION_ID IS NOT NULL)";
-		this.nodes = "SELECT NODE_ID FROM BATCHHARBOR_NODE WHERE " + unused + " ORDER BY NODE_ID LIMIT " + BATCH_SIZE;
+		String unused = node + ".HEARTBEAT_AT < " + cutoff + " AND NOT EXISTS (SELECT 1 FROM " + tables.executionNode()
+				+ " x WHERE x.NODE_ID = " + node + ".NODE_ID) AND NOT EXISTS (SELECT 1 FROM " + tables.audit()
+				+ " a WHERE a.NODE_ID = " + node + ".NODE_ID AND a.ACTIVE_EXECUTION_ID IS NOT NULL)";
+		this.nodes = "SELECT NODE_ID FROM " + node + " WHERE " + unused + " ORDER BY NODE_ID LIMIT " + BATCH_SIZE;
 		// Re-check predicates in DELETE in case a node resumed or acquired a lock after SELECT.
-		this.deleteNodes = "DELETE FROM BATCHHARBOR_NODE WHERE NODE_ID IN (:ids) AND " + unused;
+		this.deleteNodes = "DELETE FROM " + node + " WHERE NODE_ID IN (:ids) AND " + unused;
+		this.deleteLinks = "DELETE FROM " + tables.executionNode() + " WHERE JOB_EXECUTION_ID IN (:ids)";
 	}
 
 	/** Several nodes may do it at the same time. */
 	public void clean() {
-		int links = deleteAll(this.orphans, Long.class,
-				"DELETE FROM BATCHHARBOR_EXECUTION_NODE WHERE JOB_EXECUTION_ID IN (:ids)");
+		int links = deleteAll(this.orphans, Long.class, this.deleteLinks);
 		int nodes = deleteAll(this.nodes, String.class, this.deleteNodes);
 		if (links + nodes > 0) {
 			logger.info("BatchHarbor pruned " + nodes + " expired nodes and " + links + " orphaned execution links");

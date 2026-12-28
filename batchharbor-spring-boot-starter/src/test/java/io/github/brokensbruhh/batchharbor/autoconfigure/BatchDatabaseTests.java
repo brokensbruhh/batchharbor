@@ -33,7 +33,7 @@ class BatchDatabaseTests {
 
 	private BatchDatabase find(ObjectProvider<DataSource> batchDataSource) {
 		return BatchDatabase.find(this.beans, this.beans.getBeanProvider(DataSource.class), batchDataSource,
-				this.environment);
+				this.environment, null);
 	}
 
 	private BatchDatabase find() {
@@ -50,6 +50,7 @@ class BatchDatabaseTests {
 
 		assertThat(found.dataSource()).isSameAs(batch);
 		assertThat(found.tables().jobExecution()).isEqualTo("APP_JOB_EXECUTION");
+		assertThat(found.ownTables().node()).isEqualTo("APP_BATCHHARBOR_NODE");
 	}
 
 	@Test
@@ -66,8 +67,17 @@ class BatchDatabaseTests {
 	@Test
 	void usesTheDefaultPrefix() {
 		BatchDatabase found = BatchDatabase.find(this.beans, this.beans.getBeanProvider(DataSource.class),
-				new StaticListableBeanFactory().getBeanProvider(DataSource.class), new MockEnvironment());
+				new StaticListableBeanFactory().getBeanProvider(DataSource.class), new MockEnvironment(), null);
 		assertThat(found.tables().jobExecution()).isEqualTo(BatchTables.DEFAULT_PREFIX + "JOB_EXECUTION");
+		assertThat(found.ownTables().node()).isEqualTo("BATCHHARBOR_NODE");
+	}
+
+	@Test
+	void ownTablesMayHaveAnotherPrefix() {
+		BatchDatabase found = BatchDatabase.find(this.beans, this.beans.getBeanProvider(DataSource.class),
+				new StaticListableBeanFactory().getBeanProvider(DataSource.class), this.environment, "ops.BH_");
+		assertThat(found.tables().jobExecution()).isEqualTo("BOOT_JOB_EXECUTION");
+		assertThat(found.ownTables().audit()).isEqualTo("ops.BH_AUDIT");
 	}
 
 	@Test

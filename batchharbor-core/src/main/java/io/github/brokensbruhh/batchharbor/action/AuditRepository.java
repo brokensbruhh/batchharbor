@@ -12,6 +12,7 @@ import java.util.Optional;
 import javax.sql.DataSource;
 
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.query.Page;
 import org.jspecify.annotations.Nullable;
@@ -29,26 +30,26 @@ public class AuditRepository {
 
 	static final int MAX_TEXT_LENGTH = 1000;
 
-	private static final String SELECT = "SELECT AUDIT_ID, ACTION_KEY, JOB_EXECUTION_ID, ACTION_TYPE, STATUS, "
-			+ "USER_NAME, NODE_ID, REASON, WARNING, MESSAGE, NEW_EXECUTION_ID, REQUESTED_AT, FINISHED_AT "
-			+ "FROM BATCHHARBOR_AUDIT ";
-
 	private final JdbcClient jdbc;
 
 	private final TransactionTemplate transaction;
 
 	private final String utcNow;
 
+	private final String table;
+
+	private final String select;
+
 	private final SecretMasker masker;
 
-	public AuditRepository(DataSource dataSource, DatabaseDialect dialect) {
-		this(dataSource, dialect, new SecretMasker(List.of()));
-	}
-
-	public AuditRepository(DataSource dataSource, DatabaseDialect dialect, SecretMasker masker) {
+	public AuditRepository(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables,
+			SecretMasker masker) {
 		this.jdbc = JdbcClient.create(dataSource);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.utcNow = dialect.utcNow();
+		this.table = tables.audit();
+		this.select = "SELECT AUDIT_ID, ACTION_KEY, JOB_EXECUTION_ID, ACTION_TYPE, STATUS, USER_NAME, NODE_ID, REASON, "
+				+ "WARNING, MESSAGE, NEW_EXECUTION_ID, REQUESTED_AT, FINISHED_AT FROM " + this.table + " ";
 		this.masker = masker;
 	}
 
@@ -60,7 +61,7 @@ public class AuditRepository {
 	void begin(ActionRequest request, String nodeId, @Nullable String warning) {
 		String reason = this.masker.maskText(request.reason(), List.of());
 		this.transaction.executeWithoutResult((status) -> this.jdbc
-			.sql("INSERT INTO BATCHHARBOR_AUDIT (ACTION_KEY, JOB_EXECUTION_ID, ACTIVE_EXECUTION_ID, ACTION_TYPE, STATUS, "
+			.sql("INSERT INTO " + this.table + " (ACTION_KEY, JOB_EXECUTION_ID, ACTIVE_EXECUTION_ID, ACTION_TYPE, STATUS, "
 					+ "USER_NAME, NODE_ID, REASON, WARNING, REQUESTED_AT) VALUES (?, ?, ?, ?, 'IN_PROGRESS', ?, ?, ?, ?, "
 					+ this.utcNow + ")")
 			.params(Arrays.asList(request.key(), request.executionId(), request.executionId(), request.type().name(),
@@ -72,7 +73,7 @@ public class AuditRepository {
 	/** Records the result and unlocks the execution. Does nothing if that is already done. */
 	void finish(String key, ActionStatus result, @Nullable String message, @Nullable Long newExecutionId) {
 		this.transaction.executeWithoutResult((status) -> this.jdbc
-			.sql("UPDATE BATCHHARBOR_AUDIT SET ACTIVE_EXECUTION_ID = NULL, STATUS = ?, MESSAGE = ?, NEW_EXECUTION_ID = ?, "
+			.sql("UPDATE " + this.table + " SET ACTIVE_EXECUTION_ID = NULL, STATUS = ?, MESSAGE = ?, NEW_EXECUTION_ID = ?, "
 					+ "FINISHED_AT = " + this.utcNow + " WHERE ACTION_KEY = ? AND STATUS = 'IN_PROGRESS'")
 			.params(Arrays.asList(result.name(), cut(message, MAX_TEXT_LENGTH), newExecutionId, key))
 			.update());
@@ -81,20 +82,20 @@ public class AuditRepository {
 	/** Unlocks the execution and forgets the action, so that its key can be used again. */
 	void cancel(String key) {
 		this.transaction.executeWithoutResult((status) -> this.jdbc
-			.sql("DELETE FROM BATCHHARBOR_AUDIT WHERE ACTION_KEY = ? AND STATUS = 'IN_PROGRESS'")
+			.sql("DELETE FROM " + this.table + " WHERE ACTION_KEY = ? AND STATUS = 'IN_PROGRESS'")
 			.param(key)
 			.update());
 	}
 
 	public Optional<ActionRecord> find(String key) {
-		return this.jdbc.sql(SELECT + "WHERE ACTION_KEY = ?")
+		return this.jdbc.sql(this.select + "WHERE ACTION_KEY = ?")
 			.param(key)
 			.query((rs, rowNum) -> toRecord(rs))
 			.optional();
 	}
 
 	Optional<ActionRecord> findActive(long executionId) {
-		return this.jdbc.sql(SELECT + "WHERE ACTIVE_EXECUTION_ID = ?")
+		return this.jdbc.sql(this.select + "WHERE ACTIVE_EXECUTION_ID = ?")
 			.param(executionId)
 			.query((rs, rowNum) -> toRecord(rs))
 			.optional();
@@ -107,8 +108,8 @@ public class AuditRepository {
 	 */
 	public Page<ActionRecord> findPage(@Nullable Long executionId, @Nullable Long cursor, int size) {
 		List<ActionRecord> rows = this.jdbc
-			.sql(SELECT + "WHERE AUDIT_ID < :cursor" + ((executionId != null) ? " AND JOB_EXECUTION_ID = :execution" : "")
-					+ " ORDER BY AUDIT_ID DESC LIMIT :limit")
+			.sql(this.select + "WHERE AUDIT_ID < :cursor"
+					+ ((executionId != null) ? " AND JOB_EXECUTION_ID = :execution" : "") + " ORDER BY AUDIT_ID DESC LIMIT :limit")
 			.param("cursor", (cursor != null) ? cursor : Long.MAX_VALUE)
 			.param("execution", executionId)
 			.param("limit", size + 1)

@@ -6,6 +6,7 @@ import java.util.List;
 import javax.sql.DataSource;
 
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.AfterAll;
@@ -37,7 +38,8 @@ class AuditRepositoryTests {
 				new ResourceDatabasePopulator(new ClassPathResource(DatabaseDialect.POSTGRESQL.schemaLocation())),
 				dataSource);
 		this.jdbc = new JdbcTemplate(dataSource);
-		this.audit = new AuditRepository(dataSource, DatabaseDialect.POSTGRESQL, new SecretMasker(List.of("iban")));
+		this.audit = new AuditRepository(dataSource, DatabaseDialect.POSTGRESQL, BatchHarborTables.nextTo("BATCH_"),
+				new SecretMasker(List.of("iban")));
 	}
 
 	@AfterAll

@@ -13,7 +13,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 class MySqlExecutionQueryRepositoryTests extends AbstractExecutionQueryRepositoryTests {
 
 	@Container
-	private static final MySQLContainer mysql = new MySQLContainer("mysql:8.4");
+	private static final MySQLContainer mysql = new MySQLContainer("mysql:8.4").withUsername("root");
 
 	@Override
 	DataSource dataSource() {

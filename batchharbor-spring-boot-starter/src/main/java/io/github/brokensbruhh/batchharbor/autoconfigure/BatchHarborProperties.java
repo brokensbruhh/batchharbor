@@ -42,9 +42,11 @@ public record BatchHarborProperties(@DefaultValue("true") boolean enabled, @Defa
 	}
 
 	/**
-	 * @param initialize Whether to create the BATCHHARBOR_* tables on startup
+	 * @param initialize Whether to create the BatchHarbor tables on startup
+	 * @param tablePrefix Prefix of the BatchHarbor tables. By default, they are next to the tables of Spring
+	 * Batch: with BATCH_ it is BATCHHARBOR_, with ORDERS.BATCH_ it is ORDERS.BATCHHARBOR_
 	 */
-	public record Schema(@DefaultValue("false") boolean initialize) {
+	public record Schema(@DefaultValue("false") boolean initialize, @Nullable String tablePrefix) {
 	}
 
 	/**

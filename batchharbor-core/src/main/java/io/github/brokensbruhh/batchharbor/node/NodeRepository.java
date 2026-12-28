@@ -25,10 +25,13 @@ public class NodeRepository {
 
 	private final DatabaseDialect dialect;
 
-	public NodeRepository(DataSource dataSource, DatabaseDialect dialect) {
+	private final BatchHarborTables tables;
+
+	public NodeRepository(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables) {
 		this.jdbc = JdbcClient.create(dataSource);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.dialect = dialect;
+		this.tables = tables;
 	}
 
 	/**
@@ -39,7 +42,7 @@ public class NodeRepository {
 			return;
 		}
 		try {
-			update("INSERT INTO BATCHHARBOR_NODE (NODE_ID, HOST_NAME, STARTED_AT, HEARTBEAT_AT) VALUES (?, ?, "
+			update("INSERT INTO " + this.tables.node() + " (NODE_ID, HOST_NAME, STARTED_AT, HEARTBEAT_AT) VALUES (?, ?, "
 					+ this.dialect.utcNow() + ", " + this.dialect.utcNow() + ")", nodeId, hostName);
 		}
 		catch (DuplicateKeyException ex) {
@@ -48,8 +51,8 @@ public class NodeRepository {
 	}
 
 	private int touch(String nodeId) {
-		return update("UPDATE BATCHHARBOR_NODE SET HEARTBEAT_AT = " + this.dialect.utcNow() + " WHERE NODE_ID = ?",
-				nodeId);
+		return update("UPDATE " + this.tables.node() + " SET HEARTBEAT_AT = " + this.dialect.utcNow()
+				+ " WHERE NODE_ID = ?", nodeId);
 	}
 
 	private int update(String sql, @Nullable Object... params) {
@@ -64,11 +67,11 @@ public class NodeRepository {
 	 */
 	public void bind(long jobExecutionId, String nodeId) {
 		try {
-			update("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID) VALUES (?, ?)", jobExecutionId,
-					nodeId);
+			update("INSERT INTO " + this.tables.executionNode() + " (JOB_EXECUTION_ID, NODE_ID) VALUES (?, ?)",
+					jobExecutionId, nodeId);
 		}
 		catch (DuplicateKeyException ex) {
-			update("UPDATE BATCHHARBOR_EXECUTION_NODE SET NODE_ID = ?, FINISHED_AT = NULL, FAILURE_CAUSE = NULL "
+			update("UPDATE " + this.tables.executionNode() + " SET NODE_ID = ?, FINISHED_AT = NULL, FAILURE_CAUSE = NULL "
 					+ "WHERE JOB_EXECUTION_ID = ?", nodeId, jobExecutionId);
 		}
 	}
@@ -77,14 +80,15 @@ public class NodeRepository {
 	 * @param ago how long ago the execution finished
 	 */
 	public void markFinished(long jobExecutionId, @Nullable String failureCause, Duration ago) {
-		update("UPDATE BATCHHARBOR_EXECUTION_NODE SET FINISHED_AT = " + this.dialect.utcNow() + " - INTERVAL '"
-				+ Math.max(ago.toSeconds(), 0) + "' SECOND, FAILURE_CAUSE = ? WHERE JOB_EXECUTION_ID = ?", failureCause, jobExecutionId);
+		update("UPDATE " + this.tables.executionNode() + " SET FINISHED_AT = " + this.dialect.utcNow() + " - INTERVAL '"
+				+ Math.max(ago.toSeconds(), 0) + "' SECOND, FAILURE_CAUSE = ? WHERE JOB_EXECUTION_ID = ?", failureCause,
+				jobExecutionId);
 	}
 
 	public Optional<String> findFailureCause(long jobExecutionId) {
 		return this.jdbc
-			.sql("SELECT FAILURE_CAUSE FROM BATCHHARBOR_EXECUTION_NODE "
-					+ "WHERE JOB_EXECUTION_ID = ? AND FAILURE_CAUSE IS NOT NULL")
+			.sql("SELECT FAILURE_CAUSE FROM " + this.tables.executionNode()
+					+ " WHERE JOB_EXECUTION_ID = ? AND FAILURE_CAUSE IS NOT NULL")
 			.param(jobExecutionId)
 			.query(String.class)
 			.optional();
@@ -96,14 +100,15 @@ public class NodeRepository {
 	 */
 	public boolean isFinished(long jobExecutionId) {
 		return this.jdbc
-			.sql("SELECT COUNT(*) FROM BATCHHARBOR_EXECUTION_NODE WHERE JOB_EXECUTION_ID = ? AND FINISHED_AT IS NOT NULL")
+			.sql("SELECT COUNT(*) FROM " + this.tables.executionNode()
+					+ " WHERE JOB_EXECUTION_ID = ? AND FINISHED_AT IS NOT NULL")
 			.param(jobExecutionId)
 			.query(Integer.class)
 			.single() > 0;
 	}
 
 	public Optional<String> findNodeId(long jobExecutionId) {
-		return this.jdbc.sql("SELECT NODE_ID FROM BATCHHARBOR_EXECUTION_NODE WHERE JOB_EXECUTION_ID = ?")
+		return this.jdbc.sql("SELECT NODE_ID FROM " + this.tables.executionNode() + " WHERE JOB_EXECUTION_ID = ?")
 			.param(jobExecutionId)
 			.query(String.class)
 			.optional();
@@ -111,18 +116,18 @@ public class NodeRepository {
 
 	/** State of the node that runs the execution. */
 	public NodeLiveness liveness(long jobExecutionId, Duration staleAfter) {
-		return liveness("BATCHHARBOR_EXECUTION_NODE e JOIN BATCHHARBOR_NODE n ON n.NODE_ID = e.NODE_ID "
+		return liveness(this.tables.executionNode() + " e JOIN " + this.tables.node() + " n ON n.NODE_ID = e.NODE_ID "
 				+ "WHERE e.JOB_EXECUTION_ID = ?", jobExecutionId, staleAfter);
 	}
 
 	public NodeLiveness nodeLiveness(String nodeId, Duration staleAfter) {
-		return liveness("BATCHHARBOR_NODE n WHERE n.NODE_ID = ?", nodeId, staleAfter);
+		return liveness(this.tables.node() + " n WHERE n.NODE_ID = ?", nodeId, staleAfter);
 	}
 
 	/** Counts nodes whose last heartbeat is within {@code staleAfter}. */
 	public long countLiveNodes(Duration staleAfter) {
 		return this.jdbc
-			.sql("SELECT COUNT(*) FROM BATCHHARBOR_NODE n WHERE " + this.dialect.heartbeatAgeMillis()
+			.sql("SELECT COUNT(*) FROM " + this.tables.node() + " n WHERE " + this.dialect.heartbeatAgeMillis()
 					+ " <= :staleAfter")
 			.param("staleAfter", staleAfter.toMillis())
 			.query(Long.class)

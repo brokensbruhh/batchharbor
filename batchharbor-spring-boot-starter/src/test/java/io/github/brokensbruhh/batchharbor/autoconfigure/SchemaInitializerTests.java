@@ -9,11 +9,13 @@ import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 
 import com.zaxxer.hikari.HikariDataSource;
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -22,12 +24,16 @@ import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 class SchemaInitializerTests {
+
+	private static final BatchHarborTables TABLES = BatchHarborTables.nextTo("BATCH_");
 
 	@Test
 	void manyNodesCreateTheTablesAtTheSameMoment() throws Exception {
@@ -49,7 +55,7 @@ class SchemaInitializerTests {
 						catch (Exception ex) {
 							throw new IllegalStateException(ex);
 						}
-						new SchemaInitializer(dataSource, DatabaseDialect.POSTGRESQL).createTables();
+						new SchemaInitializer(dataSource, DatabaseDialect.POSTGRESQL, TABLES).createTables();
 					}, (task) -> new Thread(task).start()));
 				}
 				CompletableFuture.allOf(all.toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
@@ -63,19 +69,40 @@ class SchemaInitializerTests {
 	void applicationWithItsOwnRepositoryGetsTheTablesToo(boolean lazy) throws Exception {
 		try (EmbeddedPostgres postgres = EmbeddedPostgres.start()) {
 			DataSource dataSource = postgres.getPostgresDatabase();
-			ApplicationContextRunner runner = new ApplicationContextRunner()
-				.withConfiguration(AutoConfigurations.of(BatchHarborAutoConfiguration.class))
+			ApplicationContextRunner runner = application(dataSource)
 				.withPropertyValues("batchharbor.schema.initialize=true")
-				.withBean(DataSource.class, () -> dataSource)
-				.withBean(JobRepository.class, () -> mock(JobRepository.class))
-				.withBean(JobOperator.class, () -> mock(JobOperator.class))
-				.withBean(NodeRepository.class, () -> new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL));
+				.withBean(NodeRepository.class, () -> new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL, TABLES));
 			if (lazy) {
 				runner = runner.withInitializer((context) -> context
 					.addBeanFactoryPostProcessor(new LazyInitializationBeanFactoryPostProcessor()));
 			}
 			runner.run((context) -> assertThat(context.getBean(NodeHeartbeat.class).lastBeatAt()).isNotNull());
 		}
+	}
+
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void tellsOnceAboutTheTablesOfAnOlderVersion(CapturedOutput log) throws Exception {
+		try (EmbeddedPostgres postgres = EmbeddedPostgres.start()) {
+			ApplicationContextRunner application = application(postgres.getPostgresDatabase())
+				.withPropertyValues("batchharbor.schema.initialize=true");
+			application.run((context) -> assertThat(context).hasNotFailed());
+			assertThat(log).doesNotContain("table-prefix");
+
+			ApplicationContextRunner orders = application.withPropertyValues("spring.batch.jdbc.table-prefix=ORDERS_");
+			orders.run((context) -> assertThat(context).hasNotFailed());
+			orders.run((context) -> assertThat(context).hasNotFailed());
+			assertThat(log).containsOnlyOnce("BatchHarbor creates ORDERS_BATCHHARBOR_NODE")
+				.contains("batchharbor.schema.table-prefix=BATCHHARBOR_");
+		}
+	}
+
+	private static ApplicationContextRunner application(DataSource dataSource) {
+		return new ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(BatchHarborAutoConfiguration.class))
+			.withBean(DataSource.class, () -> dataSource)
+			.withBean(JobRepository.class, () -> mock(JobRepository.class))
+			.withBean(JobOperator.class, () -> mock(JobOperator.class));
 	}
 
 }

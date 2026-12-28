@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 
 import javax.sql.DataSource;
 
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import org.jspecify.annotations.Nullable;
 
@@ -26,6 +27,8 @@ class BatchFixture {
 
 	private final String prefix;
 
+	private final BatchHarborTables ownTables;
+
 	private final DatabaseDialect dialect;
 
 	private long lastId;
@@ -33,14 +36,19 @@ class BatchFixture {
 	BatchFixture(DataSource dataSource, String prefix) {
 		this.jdbc = new JdbcTemplate(dataSource);
 		this.prefix = prefix;
+		this.ownTables = BatchHarborTables.nextTo(prefix);
 		this.dialect = DatabaseDialect.detect(dataSource);
 	}
 
 	void createSchema() {
+		int dot = this.prefix.indexOf('.');
+		if (dot > 0) {
+			this.jdbc.execute("CREATE SCHEMA " + this.prefix.substring(0, dot));
+		}
 		String name = this.dialect.name().toLowerCase();
 		DatabasePopulatorUtils.execute(new ResourceDatabasePopulator(
 				batchSchema("org/springframework/batch/core/schema-" + name + ".sql"),
-				new ClassPathResource(this.dialect.schemaLocation())), this.jdbc.getDataSource());
+				this.ownTables.schema(this.dialect)), this.jdbc.getDataSource());
 	}
 
 	private ByteArrayResource batchSchema(String location) {
@@ -58,8 +66,8 @@ class BatchFixture {
 				"JOB_INSTANCE" }) {
 			this.jdbc.update("DELETE FROM " + this.prefix + table);
 		}
-		this.jdbc.update("DELETE FROM BATCHHARBOR_EXECUTION_NODE");
-		this.jdbc.update("DELETE FROM BATCHHARBOR_NODE");
+		this.jdbc.update("DELETE FROM " + this.ownTables.executionNode());
+		this.jdbc.update("DELETE FROM " + this.ownTables.node());
 	}
 
 	long instance(String jobName) {
@@ -102,10 +110,10 @@ class BatchFixture {
 		String nodeId = "node-" + executionId;
 		String now = (this.dialect == DatabaseDialect.MYSQL) ? "UTC_TIMESTAMP(3)"
 				: "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')";
-		this.jdbc.update("INSERT INTO BATCHHARBOR_NODE (NODE_ID, HOST_NAME, STARTED_AT, HEARTBEAT_AT) VALUES (?, 'app-2', "
-				+ now + ", " + now + " - INTERVAL '" + heartbeatAgeSeconds + "' SECOND)", nodeId);
-		this.jdbc.update("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID, FINISHED_AT, FAILURE_CAUSE) "
-				+ "VALUES (?, ?, " + (finished ? now : "NULL") + ", 'root cause')", executionId, nodeId);
+		this.jdbc.update("INSERT INTO " + this.ownTables.node()
+				+ " (NODE_ID, HOST_NAME, STARTED_AT, HEARTBEAT_AT) VALUES (?, 'app-2', " + now + ", " + now + " - INTERVAL '" + heartbeatAgeSeconds + "' SECOND)", nodeId);
+		this.jdbc.update("INSERT INTO " + this.ownTables.executionNode()
+				+ " (JOB_EXECUTION_ID, NODE_ID, FINISHED_AT, FAILURE_CAUSE) VALUES (?, ?, " + (finished ? now : "NULL") + ", 'root cause')", executionId, nodeId);
 	}
 
 }

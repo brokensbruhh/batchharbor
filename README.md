@@ -161,7 +161,6 @@ If all connections of the pool are in use, it answers in half a second with the 
 - Standard `Tasklet` steps cannot be interrupted mid-execution; they stop once their method returns. The same applies to a `StoppableTasklet` inside a partition.
 - Stop does not reach a job that runs inside a `JobStep`. Stop that job separately.
 - The node of a job is not tracked if its bean does not extend `AbstractJob`, for example because of a JDK proxy. There is a warning in the log.
-- One database can hold only one set of `BATCH_*` tables that BatchHarbor watches. The `BATCHHARBOR_*` tables have no prefix, so two applications with different table prefixes would mix up their executions.
 - Spring Batch stores local time without a zone. All nodes must run in the same time zone. If the console runs in another one, set `batchharbor.time-zone`. The page shows times in the time zone of your browser.
 - The audit log is not pruned. Delete old rows of `BATCHHARBOR_AUDIT` yourself, but only those where `ACTIVE_EXECUTION_ID` is null.
 - A node is considered dead after `batchharbor.heartbeat.stale-after` (default `60s`). If a node stalls longer than that (e.g. long GC pause or network partition) and resumes, recovering and restarting its job can duplicate work.
@@ -178,6 +177,7 @@ If all connections of the pool are in use, it answers in half a second with the 
 | `viewer-role` | `BATCHHARBOR_VIEWER` | Role required for read access when Spring Security is active |
 | `time-zone` | JVM default | Time zone of the JVMs running Spring Batch jobs |
 | `schema.initialize` | `false` | Create `BATCHHARBOR_*` tables on startup |
+| `schema.table-prefix` | like Spring Batch | Prefix of the `BATCHHARBOR_*` tables |
 | `actions.enabled` | `false` | Allow mutating actions (requires Spring Security) |
 | `actions.role` | `BATCHHARBOR_OPERATOR` | Role required for mutating actions |
 | `actions.pool-size` | `4` | Max concurrent restarted jobs per node |
@@ -190,6 +190,8 @@ If all connections of the pool are in use, it answers in half a second with the 
 | `masking.additional-keys` | `[]` | Extra parameter name substrings to mask |
 
 BatchHarbor keeps its tables in the database of Spring Batch. It uses the `DataSource` and the table prefix from `@EnableJdbcJobRepository` if that annotation is present, otherwise the bean with `@BatchDataSource` or the main `DataSource`, and `spring.batch.jdbc.table-prefix`.
+
+Its tables get the same schema and prefix: with `ORDERS.BATCH_` they are `ORDERS.BATCHHARBOR_NODE` and so on. So several applications can share one database, each with its own prefix. If you create the tables with the script, put your prefix there too. Leave the schema out of the index names (`BATCHHARBOR_IX_...`), the database does not accept it there.
 
 Spring Batch 6 keeps jobs in memory if the application has `@EnableBatchProcessing` without `@EnableJdbcJobRepository`, or extends `DefaultBatchConfiguration`. BatchHarbor has nothing to read then, so it stays off and says so in the log. The same goes for MongoDB. To keep jobs in the database, add `@EnableJdbcJobRepository`, extend `JdbcDefaultBatchConfiguration`, or leave the configuration to Spring Boot.
 

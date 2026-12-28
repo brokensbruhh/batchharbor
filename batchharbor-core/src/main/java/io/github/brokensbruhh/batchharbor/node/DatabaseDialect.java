@@ -42,7 +42,7 @@ public enum DatabaseDialect {
 		return this.utcNow;
 	}
 
-	/** Age of the last heartbeat, for a query where BATCHHARBOR_NODE has the alias n. */
+	/** Age of the last heartbeat, for a query where the table of nodes has the alias n. */
 	public String heartbeatAgeMillis() {
 		return this.heartbeatAgeMillis;
 	}
