@@ -702,6 +702,9 @@ a {
 
   thead {
     position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
 
@@ -750,6 +753,24 @@ a {
 
   .log td:nth-child(n + 4) {
     grid-column: 1 / -1;
+  }
+
+  .parameters {
+    gap: 8px;
+  }
+
+  .parameters div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  /* From the left edge of the page. From its own button the menu would not fit. */
+  .actions {
+    position: relative;
+  }
+
+  .menu {
+    position: static;
   }
 
   .menu ul {

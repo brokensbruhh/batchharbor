@@ -80,9 +80,12 @@ test('a job of a dead node is recovered and restarted', async ({ page }) => {
 
 test('the console fits a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
-  await signIn(page, 'viewer')
+  await signIn(page, 'operator')
   await openRun(page, 'Failed', 'syncCatalog', 60_000)
   await expect(page.getByRole('heading', { name: 'Error in syncSupplier:supplier-5' })).toBeVisible()
+  await page.getByText('More actions').click()
+  const menu = (await page.locator('.menu ul').boundingBox())!
+  expect(menu.x + menu.width).toBeLessThanOrEqual(375)
 
   for (const path of [new URL(page.url()).hash, '#/log', '#/']) {
     await page.goto('/batchharbor/' + path)
@@ -91,4 +94,7 @@ test('the console fits a phone', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375)
   }
   await expect(title(page)).toHaveCount(0)
+
+  await page.getByRole('row').filter({ hasText: 'syncCatalog' }).first().click({ position: { x: 330, y: 40 } })
+  await expect(title(page), 'the whole row opens the run').toContainText('syncCatalog')
 })

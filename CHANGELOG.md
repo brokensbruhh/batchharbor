@@ -27,6 +27,7 @@
 - Masking hides the whole `Authorization` header. With a scheme like `Token` or `ApiKey` it hid only the name of the scheme and left the key itself.
 - `Show earlier` and `Back to newest` open the list at its top. `Back to newest` used to leave you at the end of the page.
 - The console keeps the place of a person who works with a keyboard or a screen reader: after opening another page, turning a page of a list and closing a dialog opened from the menu. A screen reader also tells the new state of an open run and a new warning in a dialog.
+- On a phone the menu with actions fits the screen, and a long parameter value takes the whole width.
 - If a class of the application extends `JdbcDefaultBatchConfiguration`, BatchHarbor takes the database and the table prefix from it. Without that it read the `BATCH_*` tables, or did not start with two `DataSource` beans.
 
 ## [0.2.3] - 2026-12-27
