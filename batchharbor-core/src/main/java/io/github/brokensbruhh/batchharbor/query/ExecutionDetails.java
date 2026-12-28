@@ -40,9 +40,9 @@ public record ExecutionDetails(ExecutionSummary summary, BatchStatus status, @Nu
 	/**
 	 * A step execution. Partitions are steps too, named {@code step:partition}.
 	 */
-	public record Step(long id, String name, String status, @Nullable Instant startedAt, @Nullable Instant endedAt,
-			@Nullable Duration duration, long readCount, long writeCount, long filterCount, long skipCount,
-			long commitCount, long rollbackCount, @Nullable String exitMessage) {
+	public record Step(long id, String name, String status, @Nullable String exitCode, @Nullable Instant startedAt,
+			@Nullable Instant endedAt, @Nullable Duration duration, long readCount, long writeCount, long filterCount,
+			long skipCount, long commitCount, long rollbackCount, @Nullable String exitMessage) {
 	}
 
 }

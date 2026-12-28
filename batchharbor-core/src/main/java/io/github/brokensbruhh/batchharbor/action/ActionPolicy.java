@@ -21,6 +21,8 @@ final class ActionPolicy {
 
 	/**
 	 * @param status status from the Spring Batch tables
+	 * @param recovered whether a step was still running when the execution was recovered. It may have
+	 * done a part of its work
 	 * @param liveness state of the node that runs or ran the execution
 	 * @param finished whether that node reported that it finished the execution
 	 * @param stepRunning whether a step is still marked as running. A stop marks only the execution,
@@ -32,8 +34,8 @@ final class ActionPolicy {
 	 * @param savedAfterDeath tells whether a step was saved after the last heartbeat of the node, as
 	 * remote workers do. Asked only when the node is dead
 	 */
-	record Facts(BatchStatus status, NodeLiveness liveness, boolean finished, boolean stepRunning,
-			boolean latestAttempt, JobPresence jobPresence,
+	record Facts(BatchStatus status, boolean recovered, NodeLiveness liveness, boolean finished,
+			boolean stepRunning, boolean latestAttempt, JobPresence jobPresence,
 			Supplier<@Nullable List<String>> interruptedTasklets, BooleanSupplier savedAfterDeath) {
 
 		/** The node is alive and has not reported the end, so it may still be working. */
@@ -117,23 +119,29 @@ final class ActionPolicy {
 			warnings.add("Its node is alive and has not reported the end of the work. "
 					+ "If it is still working, the same data will be processed twice.");
 		}
-		if (facts.status() == BatchStatus.STOPPED) {
-			if (!facts.finished() && facts.liveness() == NodeLiveness.UNKNOWN) {
-				warnings.add("It is not known whether the job has really stopped. "
-						+ "If it is still working, the same data will be processed twice.");
-			}
-			List<String> tasklets = facts.interruptedTasklets().get();
-			if (tasklets == null) {
-				warnings.add("BatchHarbor could not read its steps, see the application log. "
-						+ "A step that has no saved position will repeat all its work.");
-			}
-			else if (!tasklets.isEmpty()) {
-				warnings.add("These steps have no saved position and will repeat all their work, "
-						+ "even if it was done before the stop: " + String.join(", ", tasklets) + ".");
-			}
+		if (facts.status() == BatchStatus.STOPPED && !facts.finished() && facts.liveness() == NodeLiveness.UNKNOWN) {
+			warnings.add("It is not known whether the job has really stopped. "
+					+ "If it is still working, the same data will be processed twice.");
 		}
-		return warnings.isEmpty() ? ActionDecision.allow(ActionType.RESTART)
-				: ActionDecision.confirm(ActionType.RESTART, String.join(" ", warnings));
+		String repeatedWork = repeatedWork(facts.interruptedTasklets().get());
+		// The transaction of the step is rolled back after an error. A name to type on every restart
+		// would only teach people not to read the warnings.
+		boolean ordinaryFailure = facts.status() == BatchStatus.FAILED && !facts.recovered();
+		if (repeatedWork != null && !ordinaryFailure) {
+			warnings.add(repeatedWork);
+		}
+		return new ActionDecision(ActionType.RESTART, true, null,
+				warnings.isEmpty() ? null : String.join(" ", warnings), ordinaryFailure ? repeatedWork : null);
+	}
+
+	private static @Nullable String repeatedWork(@Nullable List<String> tasklets) {
+		if (tasklets == null) {
+			return "BatchHarbor could not read its steps, see the application log. "
+					+ "A step that has no saved position will repeat all its work.";
+		}
+		return tasklets.isEmpty() ? null
+				: "These steps have no saved position and will repeat all their work, including what is already done: "
+						+ String.join(", ", tasklets) + ".";
 	}
 
 	private static ActionDecision abandon(Facts facts) {

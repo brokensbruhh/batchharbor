@@ -195,6 +195,7 @@ function ActionDialog({ execution, decision, onClose, onDone }: ActionDialogProp
           {label} {execution.jobName} #{execution.id}?
         </h2>
         <p>{CONSEQUENCES[decision.type]}</p>
+        {decision.note && <p>{decision.note}</p>}
         {warning && (
           <>
             <p className="warning">{warning}</p>

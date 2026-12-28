@@ -77,6 +77,8 @@ export interface ActionDecision {
   reason: string | null
   /** What may go wrong. Then the user has to type the name of the job. */
   warning: string | null
+  /** What is good to know before that. There is nothing to confirm. */
+  note: string | null
 }
 
 export interface Details {

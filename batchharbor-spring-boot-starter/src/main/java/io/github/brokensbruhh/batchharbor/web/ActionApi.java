@@ -68,7 +68,7 @@ public class ActionApi {
 		List<ActionDecision> decisions = this.actions.decisions(execution);
 		return (denial == null) ? decisions
 				: decisions.stream()
-					.map((it) -> it.allowed() ? new ActionDecision(it.type(), false, denial, null) : it)
+					.map((it) -> it.allowed() ? new ActionDecision(it.type(), false, denial, null, null) : it)
 					.toList();
 	}
 

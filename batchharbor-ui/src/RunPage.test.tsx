@@ -40,8 +40,8 @@ function step(name: string, change: Partial<Step> = {}): Step {
   }
 }
 
-const allow = (type: ActionDecision['type'], warning: string | null = null) => ({ type, allowed: true, reason: null, warning })
-const deny = (type: ActionDecision['type'], reason: string) => ({ type, allowed: false, reason, warning: null })
+const allow = (type: ActionDecision['type'], warning: string | null = null) => ({ type, allowed: true, reason: null, warning, note: null })
+const deny = (type: ActionDecision['type'], reason: string) => ({ type, allowed: false, reason, warning: null, note: null })
 
 function action(change: Partial<Action> = {}): Action {
   return {
@@ -267,6 +267,18 @@ it('waits for an action that takes long', async () => {
   await user.click(await screen.findByRole('button', { name: 'Restart' }))
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restart' }))
   expect(await screen.findByRole('heading', { name: 'importPayments #9' }, { timeout: 3000 })).toBeTruthy()
+})
+
+it('names the steps that start again, and there is nothing to type', async () => {
+  const user = userEvent.setup()
+  const note = 'These steps have no saved position and will repeat all their work, including what is already done: savePayments.'
+  runs[6] = failedImport({ allowedActions: [{ ...allow('RESTART'), note }] })
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'Restart' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText(note)).toBeTruthy()
+  expect(dialog.queryByLabelText(/to confirm/)).toBeNull()
+  expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Restart' }).disabled).toBe(false)
 })
 
 it('hides Abandon in the menu and asks for the name of the job', async () => {

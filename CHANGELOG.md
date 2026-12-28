@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- After an ordinary failure the restart dialog names the tasklet steps that will start again from the beginning. For a partitioned step it also tells how many partitions.
+
 ### Fixed
+- Restart asks for confirmation if the node died in the middle of a tasklet. After Recover it used to repeat all the work without a warning.
+- Restart no longer warns about abandoned steps, because Spring Batch does not repeat them.
 - One execution with a status that Spring Batch does not have, for example a typo after a manual fix with SQL, no longer breaks every page of the console. It is shown as `Unknown`.
 - While the database does not answer, an open console adds one line per request to the log, not a stack trace of more than 80 lines. The API answers 503 instead of 500.
 - BatchHarbor stays off if Spring Batch keeps jobs in memory or in MongoDB, and the log says how to change that. The console used to open and show nothing but errors.

@@ -73,7 +73,7 @@ class InterruptedTaskletsTests {
 		Stream<ExecutionDetails.Step> partitions = LongStream.range(1000, 2000)
 			.mapToObj((id) -> step(id, "callBank:p" + id, "STOPPED"));
 
-		assertThat(restartWarning(partitions.toList())).contains("callBank.");
+		assertThat(restartWarning(partitions.toList())).contains("callBank (1000 partitions).");
 
 		verify(this.jobRepository).getStepExecution(1000);
 		verify(this.jobRepository, never()).getStepExecution(1001);
@@ -86,7 +86,7 @@ class InterruptedTaskletsTests {
 		saved(2, TASKLET);
 
 		assertThat(restartWarning(List.of(step(1, "callBank:p1", "STOPPED"), step(2, "callBank:p2", "STOPPED"))))
-			.contains("callBank.");
+			.contains("callBank (2 partitions).");
 	}
 
 	@Test
@@ -95,7 +95,7 @@ class InterruptedTaskletsTests {
 		saved(2, TASKLET);
 
 		assertThat(restartWarning(List.of(step(1, "callBank", "STOPPED"), step(2, "callBank:p1", "STOPPED"))))
-			.contains("callBank.");
+			.contains("callBank (1 partition).");
 	}
 
 	@Test
@@ -108,11 +108,32 @@ class InterruptedTaskletsTests {
 			.contains("bank:call.");
 	}
 
+	/** A flow that goes on after a failed step marks that step as abandoned, and it never runs again. */
 	@Test
-	void readsNothingIfAllStepsAreCompleted() {
-		assertThat(restartWarning(List.of(step(1, "load", "COMPLETED")))).isNull();
+	void readsNothingIfNoStepRunsAgain() {
+		assertThat(restartWarning(List.of(step(1, "load", "COMPLETED"), step(2, "callBank", "ABANDONED")))).isNull();
 
 		verifyNoInteractions(this.jobRepository);
+	}
+
+	/** Recover marks a running step as failed, but its exit code stays as it was at the start. */
+	@Test
+	void asksForConfirmationAfterRecover() {
+		saved(1, TASKLET);
+
+		ActionDecision restart = restart(BatchStatus.FAILED, List.of(step(1, "callBank", "FAILED", "EXECUTING")));
+
+		assertThat(restart.warning()).contains("callBank.");
+	}
+
+	@Test
+	void onlyNamesTheStepAfterAnOrdinaryFailure() {
+		saved(1, TASKLET);
+
+		ActionDecision restart = restart(BatchStatus.FAILED, List.of(step(1, "callBank", "FAILED")));
+
+		assertThat(restart.warning()).isNull();
+		assertThat(restart.note()).contains("callBank.");
 	}
 
 	/** An open page of the job asks for this again and again. */
@@ -128,16 +149,19 @@ class InterruptedTaskletsTests {
 	}
 
 	private @Nullable String restartWarning(List<ExecutionDetails.Step> steps) {
-		ExecutionSummary summary = new ExecutionSummary(1, 1, "job", ExecutionState.STOPPED, Instant.EPOCH,
-				Instant.EPOCH, null, null);
-		ExecutionDetails execution = new ExecutionDetails(summary, BatchStatus.STOPPED, null, null, null, List.of(),
-				steps, List.of(), List.of(summary), 1, 1);
+		return restart(BatchStatus.STOPPED, steps).warning();
+	}
+
+	private ActionDecision restart(BatchStatus status, List<ExecutionDetails.Step> steps) {
+		ExecutionSummary summary = new ExecutionSummary(1, 1, "job", ExecutionState.valueOf(status.name()),
+				Instant.EPOCH, Instant.EPOCH, null, null);
+		ExecutionDetails execution = new ExecutionDetails(summary, status, null, null, null, List.of(), steps,
+				List.of(), List.of(summary), 1, 1);
 		return this.service.decisions(execution)
 			.stream()
 			.filter((it) -> it.type() == ActionType.RESTART)
 			.findFirst()
-			.orElseThrow()
-			.warning();
+			.orElseThrow();
 	}
 
 	private void saved(long id, @Nullable String type) {
@@ -150,7 +174,12 @@ class InterruptedTaskletsTests {
 	}
 
 	private static ExecutionDetails.Step step(long id, String name, String status) {
-		return new ExecutionDetails.Step(id, name, status, Instant.EPOCH, Instant.EPOCH, null, 0, 0, 0, 0, 0, 0, null);
+		return step(id, name, status, status);
+	}
+
+	private static ExecutionDetails.Step step(long id, String name, String status, String exitCode) {
+		return new ExecutionDetails.Step(id, name, status, exitCode, Instant.EPOCH, Instant.EPOCH, null, 0, 0, 0, 0, 0,
+				0, null);
 	}
 
 }

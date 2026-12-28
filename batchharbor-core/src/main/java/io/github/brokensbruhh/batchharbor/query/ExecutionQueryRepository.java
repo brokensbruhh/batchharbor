@@ -261,8 +261,8 @@ public class ExecutionQueryRepository {
 
 	private List<ExecutionDetails.Step> findSteps(ExecutionSummary execution) {
 		return this.jdbc
-			.sql("SELECT STEP_EXECUTION_ID, STEP_NAME, STATUS, START_TIME, END_TIME, READ_COUNT, WRITE_COUNT, "
-					+ "FILTER_COUNT, READ_SKIP_COUNT + PROCESS_SKIP_COUNT + WRITE_SKIP_COUNT AS SKIP_COUNT, "
+			.sql("SELECT STEP_EXECUTION_ID, STEP_NAME, STATUS, EXIT_CODE, START_TIME, END_TIME, READ_COUNT, "
+					+ "WRITE_COUNT, FILTER_COUNT, READ_SKIP_COUNT + PROCESS_SKIP_COUNT + WRITE_SKIP_COUNT AS SKIP_COUNT, "
 					+ "COMMIT_COUNT, ROLLBACK_COUNT, EXIT_MESSAGE FROM " + this.tables.stepExecution()
 					+ " WHERE JOB_EXECUTION_ID = :id ORDER BY STEP_EXECUTION_ID")
 			.param("id", execution.id())
@@ -275,7 +275,7 @@ public class ExecutionQueryRepository {
 					endedAt = startedAt.isAfter(execution.endedAt()) ? startedAt : execution.endedAt();
 				}
 				return new ExecutionDetails.Step(rs.getLong("STEP_EXECUTION_ID"), rs.getString("STEP_NAME"),
-						toStatus(rs.getString("STATUS")).name(), startedAt, endedAt,
+						toStatus(rs.getString("STATUS")).name(), rs.getString("EXIT_CODE"), startedAt, endedAt,
 						duration(startedAt, endedAt, execution.state().isActive()), rs.getLong("READ_COUNT"),
 						rs.getLong("WRITE_COUNT"), rs.getLong("FILTER_COUNT"), rs.getLong("SKIP_COUNT"),
 						rs.getLong("COMMIT_COUNT"), rs.getLong("ROLLBACK_COUNT"),
