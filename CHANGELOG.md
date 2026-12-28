@@ -4,6 +4,7 @@
 
 ### Added
 - After an ordinary failure the restart dialog names the tasklet steps that will start again from the beginning. For a partitioned step it also tells how many partitions.
+- Every page says at the bottom which time zone its times are in. Runs older than half a year show the year.
 
 ### Fixed
 - Restart asks for confirmation if the node died in the middle of a tasklet. After Recover it used to repeat all the work without a warning.

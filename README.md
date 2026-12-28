@@ -162,7 +162,7 @@ If all connections of the pool are in use, it answers in half a second with the 
 - Stop does not reach a job that runs inside a `JobStep`. Stop that job separately.
 - The node of a job is not tracked if its bean does not extend `AbstractJob`, for example because of a JDK proxy. There is a warning in the log.
 - One database can hold only one set of `BATCH_*` tables that BatchHarbor watches. The `BATCHHARBOR_*` tables have no prefix, so two applications with different table prefixes would mix up their executions.
-- Spring Batch stores local time without a zone. All nodes must run in the same time zone. If the console runs in another one, set `batchharbor.time-zone`.
+- Spring Batch stores local time without a zone. All nodes must run in the same time zone. If the console runs in another one, set `batchharbor.time-zone`. The page shows times in the time zone of your browser.
 - The audit log is not pruned. Delete old rows of `BATCHHARBOR_AUDIT` yourself, but only those where `ACTIVE_EXECUTION_ID` is null.
 - A node is considered dead after `batchharbor.heartbeat.stale-after` (default `60s`). If a node stalls longer than that (e.g. long GC pause or network partition) and resumes, recovering and restarting its job can duplicate work.
 - With remote partitioning or remote chunking, only the node that started the job has a heartbeat. If it dies, the job is `STUCK` even if remote workers are still busy. Recover asks for confirmation if a step was saved after the node died, but a worker that has not saved anything since then is not noticed.

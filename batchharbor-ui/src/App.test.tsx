@@ -136,6 +136,11 @@ it('puts broken jobs first and says since when the node is silent', async () => 
   expect(document.title).toBe('(1 stuck) BatchHarbor')
 })
 
+it('says which time zone the times are in', () => {
+  render(<App />)
+  expect(screen.getByRole('contentinfo').textContent).toMatch(/^Times are in your time zone, [A-Z]+/)
+})
+
 it('filters by state and job and keeps the filters in the address', async () => {
   const user = userEvent.setup()
   render(<App />)
