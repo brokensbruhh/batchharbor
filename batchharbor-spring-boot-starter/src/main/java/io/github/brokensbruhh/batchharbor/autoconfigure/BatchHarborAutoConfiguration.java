@@ -29,10 +29,12 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.batch.autoconfigure.BatchAutoConfiguration;
 import org.springframework.boot.batch.jdbc.autoconfigure.BatchDataSource;
 import org.springframework.boot.batch.jdbc.autoconfigure.BatchJdbcAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.env.Environment;
@@ -42,9 +44,10 @@ import org.springframework.util.ClassUtils;
  * Node tracking and job operations. Deliberately does not require a web application: jobs
  * often run on worker nodes without one, and those nodes must send heartbeats too.
  */
-@AutoConfiguration(after = BatchJdbcAutoConfiguration.class)
+@AutoConfiguration(after = { BatchAutoConfiguration.class, BatchJdbcAutoConfiguration.class })
 @ConditionalOnBean({ DataSource.class, JobRepository.class, JobOperator.class })
 @ConditionalOnProperty(prefix = "batchharbor", name = "enabled", matchIfMissing = true)
+@Conditional(OnJobTablesCondition.class)
 @EnableConfigurationProperties(BatchHarborProperties.class)
 public class BatchHarborAutoConfiguration {
 

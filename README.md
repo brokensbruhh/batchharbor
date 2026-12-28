@@ -191,6 +191,8 @@ If all connections of the pool are in use, it answers in half a second with the 
 
 BatchHarbor keeps its tables in the database of Spring Batch. It uses the `DataSource` and the table prefix from `@EnableJdbcJobRepository` if that annotation is present, otherwise the bean with `@BatchDataSource` or the main `DataSource`, and `spring.batch.jdbc.table-prefix`.
 
+Spring Batch 6 keeps jobs in memory if the application has `@EnableBatchProcessing` without `@EnableJdbcJobRepository`, or extends `DefaultBatchConfiguration`. BatchHarbor has nothing to read then, so it stays off and says so in the log. The same goes for MongoDB. To keep jobs in the database, add `@EnableJdbcJobRepository`, extend `JdbcDefaultBatchConfiguration`, or leave the configuration to Spring Boot.
+
 ## Development
 
 Open an issue or PR in [issues](https://github.com/brokensbruhh/batchharbor/issues) (see [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md)). Building and running the full test suite requires JDK 17+ and Docker (for MySQL Testcontainers):
