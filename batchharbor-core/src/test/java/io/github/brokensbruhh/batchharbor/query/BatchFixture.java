@@ -70,12 +70,12 @@ class BatchFixture {
 		return id;
 	}
 
-	long execution(String jobName, String status) {
+	long execution(String jobName, @Nullable String status) {
 		LocalDateTime start = LocalDateTime.of(2026, 12, 21, 2, 0);
 		return execution(instance(jobName), status, start, start.plusMinutes(3));
 	}
 
-	long execution(long instanceId, String status, LocalDateTime start, @Nullable LocalDateTime end) {
+	long execution(long instanceId, @Nullable String status, LocalDateTime start, @Nullable LocalDateTime end) {
 		long id = ++this.lastId;
 		this.jdbc.update("INSERT INTO " + this.prefix + "JOB_EXECUTION (JOB_EXECUTION_ID, VERSION, JOB_INSTANCE_ID, "
 				+ "CREATE_TIME, START_TIME, END_TIME, STATUS, EXIT_CODE, EXIT_MESSAGE) VALUES (?, 0, ?, ?, ?, ?, ?, ?, '')",

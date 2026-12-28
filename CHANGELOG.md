@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- One execution with a status that Spring Batch does not have, for example a typo after a manual fix with SQL, no longer breaks every page of the console. It is shown as `Unknown`.
+
 ## [0.2.3] - 2026-12-27
 
 ### Fixed
