@@ -25,6 +25,8 @@
 - If the application has CSRF protection off and CORS open for every site, a page of another site can no longer control jobs on behalf of an operator. This works over HTTPS.
 - Masking also hides signatures of temporary links to files in Azure, Amazon S3 and Google Cloud, keys in Azure connection strings, passwords in Oracle URLs, and the rest of a password after a quote or an at sign in it.
 - Masking hides the whole `Authorization` header. With a scheme like `Token` or `ApiKey` it hid only the name of the scheme and left the key itself.
+- `Show earlier` and `Back to newest` open the list at its top. `Back to newest` used to leave you at the end of the page.
+- The console keeps the place of a person who works with a keyboard or a screen reader: after opening another page, turning a page of a list and closing a dialog opened from the menu. A screen reader also tells the new state of an open run and a new warning in a dialog.
 - If a class of the application extends `JdbcDefaultBatchConfiguration`, BatchHarbor takes the database and the table prefix from it. Without that it read the `BATCH_*` tables, or did not start with two `DataSource` beans.
 
 ## [0.2.3] - 2026-12-27

@@ -46,7 +46,13 @@ test('a running job stops and can be abandoned', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Stop' }).click()
   await expect(runState(page)).toContainText('Stopped')
 
-  await page.getByText('More actions').click()
+  const menu = page.getByText('More actions')
+  await menu.click()
+  await page.getByRole('button', { name: 'Abandon' }).click()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+
+  await menu.click()
   await page.getByRole('button', { name: 'Abandon' }).click()
   const dialog = page.getByRole('dialog')
   const abandon = dialog.getByRole('button', { name: 'Abandon' })

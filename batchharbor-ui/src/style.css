@@ -110,6 +110,12 @@ footer {
   outline-offset: 2px;
 }
 
+/* They get the focus only to tell a screen reader about a new page. */
+main:focus-visible,
+table:focus-visible {
+  outline: none;
+}
+
 .state-STUCK {
   --state: var(--stuck);
 }
@@ -279,6 +285,7 @@ select {
 table {
   width: 100%;
   border-collapse: collapse;
+  scroll-margin-top: 16px;
 }
 
 caption,
@@ -608,7 +615,8 @@ dialog::backdrop {
   background: rgb(10 20 45 / 0.45);
 }
 
-dialog form {
+dialog form,
+#action-text {
   display: grid;
   gap: 16px;
 }

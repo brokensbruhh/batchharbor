@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { get, STATES, type Dashboard, type Execution, type ExecutionList } from './api'
 import { ExecutionTable } from './ExecutionTable'
 import { ignoresPeriod, NO_FILTERS, PERIODS, toHash, toQuery, useFilters, type Filters, type Period } from './filters'
@@ -34,6 +34,27 @@ export function ListPage({ live, now }: { live: Live; now: number }) {
     document.title = stuckCount > 0 ? `(${stuckCount} stuck) BatchHarbor` : 'BatchHarbor'
   }, [stuckCount])
 
+  const table = useRef<HTMLTableElement>(null)
+  const isTurned = useRef(false)
+  const isLoaded = list !== null
+  useEffect(() => {
+    // The buttons are under the list, and the next page has to be read from its top.
+    if (isTurned.current && table.current) {
+      isTurned.current = false
+      table.current.scrollIntoView()
+      table.current.focus({ preventScroll: true })
+    }
+  }, [filters.cursor, isLoaded])
+  const turnTo = (cursor: number | null) => {
+    isTurned.current = true
+    setFilters({ cursor })
+  }
+  const filter = (change: Partial<Filters>) => {
+    // The page may have failed to load, and the focus has to stay on the filter.
+    isTurned.current = false
+    setFilters(change)
+  }
+
   return (
     <>
       {dashboard && (
@@ -45,16 +66,16 @@ export function ListPage({ live, now }: { live: Live; now: number }) {
         />
       )}
       {attention.length > 0 && <ExecutionTable caption="Needs attention" executions={attention} now={now} />}
-      <FilterBar filters={filters} dashboard={dashboard} onChange={setFilters} />
+      <FilterBar filters={filters} dashboard={dashboard} onChange={filter} />
       <LoadError error={loaded.error} live={live} />
       {list && list.items.length > 0 && (
-        <ExecutionTable caption={filters.cursor ? 'Earlier executions' : 'Executions'} executions={list.items} now={now} />
+        <ExecutionTable caption={filters.cursor ? 'Earlier executions' : 'Executions'} executions={list.items} now={now} ref={table} />
       )}
       {list && list.items.length === 0 && <Empty filters={filters} hasHistory={(dashboard?.jobs.length ?? 0) > 0} />}
       {list && (filters.cursor || list.nextCursor) && (
         <nav aria-label="Pages">
-          {filters.cursor && <button onClick={() => setFilters({ cursor: null })}>Back to newest</button>}
-          {list.nextCursor && <button onClick={() => setFilters({ cursor: list.nextCursor })}>Show earlier</button>}
+          {filters.cursor && <button onClick={() => turnTo(null)}>Back to newest</button>}
+          {list.nextCursor && <button onClick={() => turnTo(list.nextCursor)}>Show earlier</button>}
         </nav>
       )}
     </>
