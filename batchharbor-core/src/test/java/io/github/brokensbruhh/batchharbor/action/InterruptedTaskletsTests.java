@@ -38,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.withSettings;
@@ -87,6 +88,16 @@ class InterruptedTaskletsTests {
 
 		assertThat(restartWarning(List.of(step(1, "callBank:p1", "STOPPED"), step(2, "callBank:p2", "STOPPED"))))
 			.contains("callBank (2 partitions).");
+	}
+
+	@Test
+	void givesUpIfNoPartitionHasAType() {
+		Stream<ExecutionDetails.Step> partitions = LongStream.range(0, 5000)
+			.mapToObj((id) -> step(id, "callBank:p" + id, "STOPPED"));
+
+		assertThat(restartWarning(partitions.toList())).isNull();
+
+		verify(this.jobRepository, times(100)).getStepExecution(anyLong());
 	}
 
 	@Test

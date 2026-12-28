@@ -69,6 +69,8 @@ public class ActionService implements DisposableBean {
 	private static final Set<String> NEVER_REPEATED = Set.of(BatchStatus.COMPLETED.name(),
 			BatchStatus.ABANDONED.name());
 
+	private static final int MAX_TYPES_TO_READ = 100;
+
 	private static final Duration START_TIMEOUT = Duration.ofSeconds(10);
 
 	private static final Duration JOURNAL_RETRY = Duration.ofSeconds(2);
@@ -505,9 +507,13 @@ public class ActionService implements DisposableBean {
 		}
 	}
 
-	/** All steps of a group have the same type, so the first saved type is used. */
+	/**
+	 * All steps of a group have the same type, so the first saved type is used. A crash leaves only
+	 * a few without a type. If there are many, the contexts were deleted, and reading them all would
+	 * take seconds.
+	 */
 	private boolean isTasklet(List<ExecutionDetails.Step> group) {
-		for (ExecutionDetails.Step member : group) {
+		for (ExecutionDetails.Step member : group.subList(0, Math.min(group.size(), MAX_TYPES_TO_READ))) {
 			StepExecution step = this.jobRepository.getStepExecution(member.id());
 			Object type = (step != null) ? step.getExecutionContext().get(STEP_TYPE_KEY) : null;
 			if (type != null) {

@@ -166,6 +166,14 @@ it('partitions are one row, also when some were done by an earlier run', () => {
   ])
 })
 
+it('20,000 partitions in random order do not freeze the page', () => {
+  const steps = Array.from({ length: 20_000 }, (_, i) => step(`sync:p${(i * 7919) % 20_000}`))
+  const start = performance.now()
+  const [sync] = toRows({ execution: execution({ state: 'COMPLETED' }), doneEarlier: [], steps })
+  expect(performance.now() - start).toBeLessThan(1000)
+  expect(sync!.parts.slice(0, 3).map((it) => it.name)).toEqual(['p0', 'p1', 'p2'])
+})
+
 describe('runFingerprint', () => {
   const counts = Object.fromEntries(STATES.map((s) => [s, 0])) as Dashboard['counts']
   const dash = (jobs: Execution[], recent: Execution[], stuck: Execution[] = []): Dashboard => ({

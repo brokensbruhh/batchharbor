@@ -427,6 +427,23 @@ it('opens partitions on demand', async () => {
   expect(screen.getByRole('rowheader', { name: 'b' })).toBeTruthy()
 })
 
+it('shows thousands of partitions in pages, the failed ones first', async () => {
+  const user = userEvent.setup()
+  const parts = Array.from({ length: 1200 }, (_, i) => step(`part:${i + 1}`, i === 1100 ? { status: 'FAILED' } : {}))
+  runs[6] = failedImport({ steps: parts })
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /part 1,199 of 1,200 partitions done/ }))
+  const names = () => [...document.querySelectorAll('.steps th.is-part')].map((it) => it.textContent)
+  expect(names()).toHaveLength(500)
+  expect(names().slice(0, 3)).toEqual(['1101', '1', '2'])
+
+  await user.click(screen.getByRole('button', { name: 'Show 500 more of 700' }))
+  await user.click(screen.getByRole('button', { name: 'Show 200 more' }))
+  expect(names()).toHaveLength(1200)
+  expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull()
+  // A slow machine draws so many rows for longer than the usual 5 seconds.
+}, 20_000)
+
 it('says that a run does not exist', async () => {
   location.hash = '#/run/77'
   render(<App />)

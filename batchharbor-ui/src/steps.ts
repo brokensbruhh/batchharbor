@@ -58,10 +58,18 @@ export function toRows({ execution, steps, doneEarlier }: Pick<Details, 'executi
   // Partitions done earlier join the rest of their step, wherever it is.
   for (const row of [...done.filter((it) => !isPart(it)), ...steps.map((it) => toRow(it, execution)), ...done.filter(isPart)]) {
     const key = isPart(row) ? row.name.slice(0, row.name.indexOf(':') + 1) : row.name
-    rows.set(key, [...(rows.get(key) ?? []), row])
+    const found = rows.get(key)
+    if (found) {
+      found.push(row)
+    } else {
+      rows.set(key, [row])
+    }
   }
   return [...rows].flatMap(([key, found]) => (key.endsWith(':') && found.length > 1 ? [toGroup(key.slice(0, -1), found)] : found))
 }
+
+/** Much faster than localeCompare with the same options. */
+const byName = new Intl.Collator('en', { numeric: true })
 
 /** Sort failed/stuck partitions ahead of completed ones. */
 function alarm({ state }: StepRow): number {
@@ -86,6 +94,6 @@ function toGroup(name: string, parts: StepRow[]): StepRow {
     exitMessage: null,
     parts: parts
       .map((it) => ({ ...it, name: it.name.slice(name.length + 1) }))
-      .sort((a, b) => alarm(a) - alarm(b) || a.name.localeCompare(b.name, 'en', { numeric: true })),
+      .sort((a, b) => alarm(a) - alarm(b) || byName.compare(a.name, b.name)),
   }
 }
