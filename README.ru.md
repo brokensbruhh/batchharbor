@@ -42,7 +42,7 @@ docker compose up --build
 
 ## Подключение
 
-Нужны Java 17+, Spring Boot 4.0-4.2 (Spring MVC) и PostgreSQL или MySQL.
+Нужны Java 17+, Spring Boot 4.0-4.2 (Spring MVC) и PostgreSQL или MySQL. С другой базой приложение не запустится. Если в тестах у вас H2, поставьте для них `batchharbor.enabled=false`.
 
 Добавьте стартер из Maven Central:
 
@@ -52,6 +52,12 @@ docker compose up --build
   <artifactId>batchharbor-spring-boot-starter</artifactId>
   <version>0.2.3</version>
 </dependency>
+```
+
+Для Gradle:
+
+```kotlin
+implementation("io.github.brokensbruhh:batchharbor-spring-boot-starter:0.2.3")
 ```
 
 Для локальной разработки включите создание таблиц:
@@ -70,7 +76,16 @@ batchharbor:
     enabled: true      # нужен Spring Security
 ```
 
-Если Spring Security подключён, для просмотра нужна роль `BATCHHARBOR_VIEWER`, для действий - `BATCHHARBOR_OPERATOR`.
+Если Spring Security подключён, для просмотра нужна роль `BATCHHARBOR_VIEWER`, для действий - `BATCHHARBOR_OPERATOR`. Чтобы попробовать у себя на компьютере, дайте роль стандартному пользователю Spring Boot:
+
+```yaml
+spring:
+  security:
+    user:
+      name: admin
+      password: admin
+      roles: BATCHHARBOR_OPERATOR
+```
 
 Для Flyway и Liquibase есть готовые скрипты: [PostgreSQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-postgresql.sql) и [MySQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-mysql.sql). Если история запусков большая, добавьте индексы из [docs/sql](docs/sql).
 
