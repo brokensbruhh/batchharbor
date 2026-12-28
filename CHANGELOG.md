@@ -4,6 +4,7 @@
 
 ### Fixed
 - One execution with a status that Spring Batch does not have, for example a typo after a manual fix with SQL, no longer breaks every page of the console. It is shown as `Unknown`.
+- While the database does not answer, an open console adds one line per request to the log, not a stack trace of more than 80 lines. The API answers 503 instead of 500.
 
 ## [0.2.3] - 2026-12-27
 

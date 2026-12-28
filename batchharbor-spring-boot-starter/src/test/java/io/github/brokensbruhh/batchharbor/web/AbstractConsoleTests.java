@@ -19,7 +19,7 @@ import org.springframework.test.context.DynamicPropertySource;
 				"batchharbor.schema.initialize=true" })
 abstract class AbstractConsoleTests {
 
-	private static EmbeddedPostgres postgres;
+	static EmbeddedPostgres postgres;
 
 	@Autowired
 	JobOperator jobOperator;

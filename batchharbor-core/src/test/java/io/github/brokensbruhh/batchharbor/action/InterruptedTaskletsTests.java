@@ -16,6 +16,7 @@ import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
@@ -28,6 +29,8 @@ import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.ListableStepLocator;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.tasklet.TaskletStep;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -110,6 +113,18 @@ class InterruptedTaskletsTests {
 		assertThat(restartWarning(List.of(step(1, "load", "COMPLETED")))).isNull();
 
 		verifyNoInteractions(this.jobRepository);
+	}
+
+	/** An open page of the job asks for this again and again. */
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void explainsInOneLineWhyTheStepsCannotBeRead(CapturedOutput output) {
+		given(this.jobRepository.getStepExecution(1)).willThrow(new IllegalArgumentException(
+				"Unable to deserialize the execution context", new ClassNotFoundException("com.acme.Position")));
+
+		assertThat(restartWarning(List.of(step(1, "callBank", "STOPPED")))).contains("could not read its steps");
+
+		assertThat(output).contains("ClassNotFoundException: com.acme.Position").doesNotContain("\tat ");
 	}
 
 	private @Nullable String restartWarning(List<ExecutionDetails.Step> steps) {

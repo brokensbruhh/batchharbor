@@ -488,7 +488,8 @@ public class ActionService implements DisposableBean {
 		catch (RuntimeException ex) {
 			// For example, a class from the saved context is not on this node. The execution must
 			// still be visible, and the policy asks for confirmation.
-			logger.warn("BatchHarbor could not read the steps of job execution " + execution.summary().id(), ex);
+			logger.warn("BatchHarbor could not read the steps of job execution " + execution.summary().id() + ": "
+					+ NestedExceptionUtils.getMostSpecificCause(ex));
 			return null;
 		}
 	}
