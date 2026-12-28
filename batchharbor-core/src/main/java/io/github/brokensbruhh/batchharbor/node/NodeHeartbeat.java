@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.transaction.TransactionException;
 
 /**
@@ -111,14 +112,16 @@ public class NodeHeartbeat implements SmartLifecycle {
 			this.lastError = null;
 		}
 		catch (Throwable ex) {
-			String message = ex.getMessage();
-			this.lastError = (message != null && !message.isBlank()) ? message : ex.getClass().getSimpleName();
+			this.lastError = reasonOf(ex);
 			// If it has never worked, the user of the database probably has no right to write.
 			if (this.lastBeatAt != null) {
 				this.outages.failed(start);
 			}
 			// Any uncaught throwable, including an Error, cancels the scheduled task.
-			logger.warn("BatchHarbor heartbeat failed: " + this.lastError);
+			logger.warn("BatchHarbor heartbeat failed: " + this.lastError + ((ex instanceof BadSqlGrammarException)
+					? ". If BatchHarbor has no tables yet, set batchharbor.schema.initialize=true or run the script"
+							+ " from the README. If they have another prefix, set batchharbor.schema.table-prefix"
+					: ""));
 		}
 	}
 
@@ -153,6 +156,15 @@ public class NodeHeartbeat implements SmartLifecycle {
 	@Override
 	public int getPhase() {
 		return Integer.MIN_VALUE;
+	}
+
+	/** Spring names a bad statement, but what is wrong with it is known only to the driver. */
+	static String reasonOf(Throwable ex) {
+		Throwable cause = (ex instanceof BadSqlGrammarException badSql) ? badSql.getMostSpecificCause() : ex;
+		String message = cause.getMessage();
+		// The second line of PostgreSQL is a position in the statement.
+		return (message != null && !message.isBlank()) ? message.strip().lines().findFirst().orElseThrow()
+				: cause.getClass().getSimpleName();
 	}
 
 	private static String resolveHostName() {

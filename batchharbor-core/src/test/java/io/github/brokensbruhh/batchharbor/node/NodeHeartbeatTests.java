@@ -73,11 +73,11 @@ class NodeHeartbeatTests {
 
 	@Test
 	void doesNotRepeatAFailedStatementOverADirectConnection() {
-		willThrow(new BadSqlGrammarException("update", "UPDATE", new SQLException("no table")))
+		willThrow(new BadSqlGrammarException("update", "UPDATE", new SQLException("no table\n  Position: 8")))
 			.given(this.repository)
 			.heartbeat(anyString(), anyString());
 
-		assertThat(beatOnce(true).lastError()).contains("bad SQL grammar");
+		assertThat(beatOnce(true).lastError()).isEqualTo("no table");
 		assertThat(this.direct).isEmpty();
 	}
 

@@ -52,7 +52,7 @@ public class NodeTrackingListener implements JobExecutionListener {
 		}
 		catch (RuntimeException ex) {
 			logger.warn("BatchHarbor could not record the node of job execution " + jobExecution.getId()
-					+ " and will try again: " + ex.getMessage());
+					+ " and will try again: " + NodeHeartbeat.reasonOf(ex));
 		}
 		this.jobStarts.started(jobExecution, nodeRecorded);
 	}
@@ -75,7 +75,7 @@ public class NodeTrackingListener implements JobExecutionListener {
 		}
 		catch (RuntimeException ex) {
 			logger.warn("BatchHarbor could not record the end of job execution " + job.id() + " and will try again: "
-					+ ex.getMessage());
+					+ NodeHeartbeat.reasonOf(ex));
 		}
 		// Only now, otherwise JobEndWatch could record the same end at the same time.
 		this.jobStarts.ended(job);
@@ -114,7 +114,7 @@ public class NodeTrackingListener implements JobExecutionListener {
 		catch (BadSqlGrammarException | PermissionDeniedDataAccessException ex) {
 			// Another attempt would not help, and such jobs would pile up in memory.
 			logger.warn("BatchHarbor could not record job execution " + job.id()
-					+ ", check that the BATCHHARBOR_* tables exist: " + ex.getMessage());
+					+ ", check that the BATCHHARBOR_* tables exist: " + NodeHeartbeat.reasonOf(ex));
 		}
 		this.jobStarts.remove(job);
 		return true;

@@ -53,6 +53,7 @@ header nav {
 header nav a {
   color: var(--muted);
   text-decoration: none;
+  white-space: nowrap;
 }
 
 header nav a:hover {

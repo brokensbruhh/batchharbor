@@ -97,6 +97,18 @@ class SchemaInitializerTests {
 		}
 	}
 
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void theLogSaysHowToCreateMissingTables(CapturedOutput log) throws Exception {
+		try (EmbeddedPostgres postgres = EmbeddedPostgres.start()) {
+			application(postgres.getPostgresDatabase()).run((context) -> {
+				assertThat(context).hasNotFailed();
+				assertThat(log).containsPattern("heartbeat failed: .*batchharbor_node.*If BatchHarbor has no tables yet,"
+						+ " set batchharbor.schema.initialize=true or run the script from the README");
+			});
+		}
+	}
+
 	private static ApplicationContextRunner application(DataSource dataSource) {
 		return new ApplicationContextRunner()
 			.withConfiguration(AutoConfigurations.of(BatchHarborAutoConfiguration.class))

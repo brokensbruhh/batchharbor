@@ -252,7 +252,7 @@ it('says when the server cannot read the database', async () => {
   render(<App />)
   await screen.findByText('Live')
   push({ now: new Date().toISOString(), stale: true, dashboard: null })
-  expect((await screen.findByRole('alert')).textContent).toContain('The server cannot read the database')
+  expect((await screen.findByRole('alert')).textContent).toContain('The server cannot read the database, see the application log')
   expect(screen.getByRole('rowheader', { name: 'cleanup' })).toBeTruthy()
   push()
   expect(await screen.findByText('Live')).toBeTruthy()

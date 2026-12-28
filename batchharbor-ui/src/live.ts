@@ -27,7 +27,7 @@ export function useLive(): Live {
 
     function onUpdate({ now, stale, dashboard }: Update) {
       const clockOffset = Date.parse(now) - Date.now()
-      const error = stale ? new Error('The server cannot read the database') : null
+      const error = stale ? new Error('The server cannot read the database, see the application log') : null
       setLive((old) =>
         dashboard
           ? { dashboard, version: old.version + 1, clockOffset, error }
