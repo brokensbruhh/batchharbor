@@ -31,7 +31,14 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
+      # A release changes pom.xml and the key. The previous cache still has almost everything.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-newest-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: maven-newest-
       # Through sh, because Windows does not keep the executable bit.
       - run: sh ./mvnw -B -ntp verify -Dsurefire.failIfNoSpecifiedTests=false "-Dtest=$TESTS"
         env:
@@ -57,7 +64,6 @@ jobs:
       BOOT: ${{ matrix.boot }}
     steps:
       - uses: actions/checkout@v7
-      # Before setup-java, so that each version has its own cache.
       - run: |
           sed -i "/<artifactId>spring-boot-starter-parent</{n;s|<version>.*</version>|<version>$BOOT</version>|}" pom.xml
           grep -F "<version>$BOOT</version>" pom.xml
@@ -65,7 +71,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-          cache: maven
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ matrix.boot }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            maven-${{ matrix.boot }}-
+            maven-
       - run: sh ./mvnw -B -ntp test -Dsurefire.failIfNoSpecifiedTests=false '-Dtest=!QueryBenchmark'
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -88,7 +102,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-newest-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: maven-newest-
       - run: sh ./mvnw -B -ntp verify -Prelease -Dgpg.skip=true -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SecretMaskerTests
 
   # The whole incident in a real browser, against the demo from compose.yaml.
