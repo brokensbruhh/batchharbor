@@ -1,6 +1,5 @@
 package io.github.brokensbruhh.batchharbor.observability;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Set;
@@ -9,6 +8,7 @@ import java.util.function.IntSupplier;
 
 import io.github.brokensbruhh.batchharbor.action.ActionService;
 import io.github.brokensbruhh.batchharbor.action.ActionType;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import io.micrometer.core.instrument.Counter;
@@ -35,22 +35,15 @@ public class BatchHarborMetrics implements MeterBinder, ActionService.ActionList
 	private final CachedQuery<Counts> counts;
 
 	public BatchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes,
-			@Nullable IntSupplier openStreams, Duration staleAfter) {
-		this(queries, nodes, openStreams, staleAfter, DEFAULT_TIMING);
+			@Nullable IntSupplier openStreams, NodeHeartbeat heartbeat) {
+		this(queries, nodes, openStreams, heartbeat, DEFAULT_TIMING);
 	}
 
 	BatchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes, @Nullable IntSupplier openStreams,
-			Duration staleAfter, CachedQuery.Timing timing) {
+			NodeHeartbeat heartbeat, CachedQuery.Timing timing) {
 		this.openStreams = openStreams;
 		this.counts = new CachedQuery<>("batchharbor-metrics",
-				() -> new Counts(queries.countStuck(), nodes.countLiveNodes(staleAfter)), timing);
-	}
-
-	/** The clock is not used any more. Left so that code written for 0.2.0 still works. */
-	@Deprecated(since = "0.2.1")
-	public BatchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes,
-			@Nullable IntSupplier openStreams, Duration staleAfter, Clock clock) {
-		this(queries, nodes, openStreams, staleAfter);
+				() -> new Counts(queries.countStuck(), nodes.countLiveNodes(heartbeat.allowedSilence())), timing);
 	}
 
 	@Override

@@ -7,6 +7,7 @@ import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
@@ -64,8 +65,8 @@ class InterruptedTaskletsTests {
 		given(nodes.isFinished(1)).willReturn(true);
 		given(this.job.isRestartable()).willReturn(true);
 		this.service = new ActionService(this.jobRepository, mock(JobOperator.class), (name) -> this.job,
-				mock(ExecutionQueryRepository.class), nodes, mock(AuditRepository.class), new JobStarts(), "node",
-				Duration.ofSeconds(60), 1);
+				mock(ExecutionQueryRepository.class), nodes, mock(AuditRepository.class), new JobStarts(),
+				new NodeHeartbeat(nodes, Duration.ofSeconds(10), Duration.ofSeconds(60)), 1);
 	}
 
 	@Test

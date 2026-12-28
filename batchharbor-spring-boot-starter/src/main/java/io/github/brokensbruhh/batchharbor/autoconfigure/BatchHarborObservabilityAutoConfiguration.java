@@ -44,10 +44,9 @@ public class BatchHarborObservabilityAutoConfiguration {
 		@Bean
 		@ConditionalOnMissingBean
 		BatchHarborMetrics batchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes,
-				ObjectProvider<OpenStreams> openStreams, BatchHarborProperties properties) {
+				ObjectProvider<OpenStreams> openStreams, NodeHeartbeat heartbeat) {
 			OpenStreams streams = openStreams.getIfAvailable();
-			return new BatchHarborMetrics(queries, nodes, (streams != null) ? streams::count : null,
-					properties.heartbeat().staleAfter());
+			return new BatchHarborMetrics(queries, nodes, (streams != null) ? streams::count : null, heartbeat);
 		}
 
 	}
@@ -73,9 +72,8 @@ public class BatchHarborObservabilityAutoConfiguration {
 		@ConditionalOnEnabledHealthIndicator("batchharbor")
 		@ConditionalOnMissingBean(value = BatchHarborHealthIndicator.class, name = "batchHarborHealthIndicator")
 		BatchHarborHealthIndicator batchHarborHealthIndicator(NodeHeartbeat heartbeat, NodeRepository nodes,
-				ExecutionQueryRepository queries, BatchHarborProperties properties) {
-			return new BatchHarborHealthIndicator(heartbeat, nodes, queries, properties.heartbeat().staleAfter(),
-					Clock.systemUTC());
+				ExecutionQueryRepository queries) {
+			return new BatchHarborHealthIndicator(heartbeat, nodes, queries, Clock.systemUTC());
 		}
 
 	}

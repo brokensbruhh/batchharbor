@@ -24,6 +24,7 @@ import javax.sql.DataSource;
 
 import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.batch.core.BatchStatus;
@@ -56,7 +57,7 @@ public class ExecutionQueryRepository {
 
 	private final ZoneId batchTimeZone;
 
-	private final Duration staleAfter;
+	private final NodeHeartbeat heartbeat;
 
 	private final Clock clock;
 
@@ -73,7 +74,7 @@ public class ExecutionQueryRepository {
 	 * time without a zone
 	 */
 	public ExecutionQueryRepository(DataSource dataSource, DatabaseDialect dialect, BatchTables tables,
-			BatchHarborTables ownTables, ZoneId batchTimeZone, Duration staleAfter, Clock clock) {
+			BatchHarborTables ownTables, ZoneId batchTimeZone, NodeHeartbeat heartbeat, Clock clock) {
 		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
 		jdbcTemplate.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
 		this.jdbc = JdbcClient.create(jdbcTemplate);
@@ -84,16 +85,16 @@ public class ExecutionQueryRepository {
 		this.tables = tables;
 		this.ownTables = ownTables;
 		this.batchTimeZone = batchTimeZone;
-		this.staleAfter = staleAfter;
+		this.heartbeat = heartbeat;
 		this.clock = clock;
 		// An unknown node gives NULL here, which matches neither comparison.
 		this.heartbeatAge = dialect.heartbeatAgeMillis();
 		// Spring Batch saves the status before FINISHED_AT is set, unless saving fails.
 		this.stuck = "e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND (" + this.heartbeatAge
-				+ " > :staleAfter OR x.FINISHED_AT IS NOT NULL)";
+				+ " > :allowedSilence OR x.FINISHED_AT IS NOT NULL)";
 		this.state = "CASE WHEN " + this.stuck + " THEN 'STUCK' WHEN e.STATUS IN ('STARTING', 'STARTED') THEN 'RUNNING' "
 				+ "WHEN e.STATUS = 'STOPPING' OR (e.STATUS = 'STOPPED' AND x.FINISHED_AT IS NULL AND "
-				+ this.heartbeatAge + " <= :staleAfter) THEN 'STOPPING' WHEN e.STATUS = 'STOPPED' THEN 'STOPPED' "
+				+ this.heartbeatAge + " <= :allowedSilence) THEN 'STOPPING' WHEN e.STATUS = 'STOPPED' THEN 'STOPPED' "
 				+ "WHEN e.STATUS = 'COMPLETED' THEN 'COMPLETED' WHEN e.STATUS = 'FAILED' THEN 'FAILED' "
 				+ "WHEN e.STATUS = 'ABANDONED' THEN 'ABANDONED' ELSE 'UNKNOWN' END";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
@@ -405,7 +406,7 @@ public class ExecutionQueryRepository {
 		boolean comparable = finishedAt == null
 				|| (state == ExecutionState.FAILED && !finishedAt.isBefore(startedAt));
 		boolean replaced = state == ExecutionState.ABANDONED
-				|| (comparable && lastSeen.plus(this.staleAfter).isBefore(endedAt));
+				|| (comparable && lastSeen.plus(this.heartbeat.staleAfter()).isBefore(endedAt));
 		if (!replaced) {
 			return endedAt;
 		}
@@ -425,7 +426,7 @@ public class ExecutionQueryRepository {
 
 	private Map<String, Object> params() {
 		Map<String, Object> params = new HashMap<>();
-		params.put("staleAfter", this.staleAfter.toMillis());
+		params.put("allowedSilence", this.heartbeat.allowedSilence().toMillis());
 		return params;
 	}
 

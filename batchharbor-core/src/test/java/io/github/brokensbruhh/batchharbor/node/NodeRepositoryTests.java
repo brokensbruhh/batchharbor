@@ -79,7 +79,7 @@ class NodeRepositoryTests {
 
 	@Test
 	void heartbeatTracksLastBeatAndErrors() {
-		NodeHeartbeat ok = new NodeHeartbeat(this.repository, Duration.ofSeconds(30));
+		NodeHeartbeat ok = new NodeHeartbeat(this.repository, Duration.ofSeconds(30), Duration.ofSeconds(60));
 		try {
 			ok.start();
 			assertThat(ok.lastBeatAt()).isNotNull();
@@ -91,7 +91,7 @@ class NodeRepositoryTests {
 
 		NodeRepository broken = mock(NodeRepository.class);
 		willThrow(new IllegalStateException("connection refused")).given(broken).heartbeat(anyString(), anyString());
-		NodeHeartbeat failing = new NodeHeartbeat(broken, Duration.ofSeconds(30));
+		NodeHeartbeat failing = new NodeHeartbeat(broken, Duration.ofSeconds(30), Duration.ofSeconds(60));
 		try {
 			failing.start();
 			assertThat(failing.lastBeatAt()).isNull();
@@ -109,7 +109,7 @@ class NodeRepositoryTests {
 			.willDoNothing()
 			.given(repository)
 			.heartbeat(anyString(), anyString());
-		NodeHeartbeat heartbeat = new NodeHeartbeat(repository, Duration.ofMillis(20));
+		NodeHeartbeat heartbeat = new NodeHeartbeat(repository, Duration.ofMillis(20), Duration.ofSeconds(1));
 		try {
 			heartbeat.start();
 			await().atMost(Duration.ofSeconds(5))
@@ -177,7 +177,7 @@ class NodeRepositoryTests {
 	}
 
 	private static NodeTrackingListener listener(NodeRepository nodes) {
-		return new NodeTrackingListener(nodes, new NodeHeartbeat(nodes, Duration.ofSeconds(30)), new JobStarts(),
+		return new NodeTrackingListener(nodes, new NodeHeartbeat(nodes, Duration.ofSeconds(30), Duration.ofSeconds(60)), new JobStarts(),
 				new SecretMasker(List.of()));
 	}
 

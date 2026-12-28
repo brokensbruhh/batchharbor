@@ -60,8 +60,6 @@ abstract class AbstractActionTests {
 
 	private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-	private static final Duration STALE_AFTER = Duration.ofSeconds(60);
-
 	@Autowired
 	private JobOperator jobOperator;
 
@@ -450,7 +448,7 @@ abstract class AbstractActionTests {
 
 	private ActionService node(JobOperator operator, int poolSize, JobLookup jobs) {
 		return new ActionService(this.jobRepository, operator, jobs, this.queries, this.nodes, this.audit,
-				this.jobStarts, this.heartbeat.nodeId(), STALE_AFTER, poolSize);
+				this.jobStarts, this.heartbeat, poolSize);
 	}
 
 	private static ActionRequest restart(long id) {

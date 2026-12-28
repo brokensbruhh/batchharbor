@@ -89,10 +89,10 @@ public class BatchHarborAutoConfiguration {
 	@Bean
 	@ConditionalOnMissingBean
 	ExecutionQueryRepository batchHarborExecutionQueryRepository(BatchDatabase database, DatabaseDialect dialect,
-			BatchHarborProperties properties) {
+			NodeHeartbeat heartbeat, BatchHarborProperties properties) {
 		ZoneId timeZone = (properties.timeZone() != null) ? properties.timeZone() : ZoneId.systemDefault();
 		return new ExecutionQueryRepository(database.dataSource(), dialect, database.tables(), database.ownTables(),
-				timeZone, properties.heartbeat().staleAfter(), Clock.systemUTC());
+				timeZone, heartbeat, Clock.systemUTC());
 	}
 
 	@Bean
@@ -101,11 +101,11 @@ public class BatchHarborAutoConfiguration {
 			BatchHarborProperties properties) {
 		BatchHarborProperties.Heartbeat settings = properties.heartbeat();
 		if (!ClassUtils.isPresent("com.zaxxer.hikari.HikariDataSource", getClass().getClassLoader())) {
-			return new NodeHeartbeat(repository, settings.interval());
+			return new NodeHeartbeat(repository, settings.interval(), settings.staleAfter());
 		}
 		DirectHeartbeat fallback = new DirectHeartbeat(database.dataSource(), dialect, database.ownTables());
 		fallback.checkTimeouts(settings.interval(), settings.staleAfter());
-		return new NodeHeartbeat(repository, settings.interval(), fallback);
+		return new NodeHeartbeat(repository, settings.interval(), settings.staleAfter(), fallback);
 	}
 
 	@Bean
@@ -154,8 +154,7 @@ public class BatchHarborAutoConfiguration {
 		ActionService.ActionListener listener = (type, outcome, duration) -> listeners
 			.forEach((it) -> it.onAction(type, outcome, duration));
 		return new ActionService(jobRepository, jobOperator, (name) -> findJob(name, jobRegistry, jobs), queries, nodes,
-				audit, jobStarts, heartbeat.nodeId(), properties.heartbeat().staleAfter(),
-				properties.actions().poolSize(), listener);
+				audit, jobStarts, heartbeat, properties.actions().poolSize(), listener);
 	}
 
 	@Bean

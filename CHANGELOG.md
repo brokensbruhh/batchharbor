@@ -9,6 +9,7 @@
 
 ### Changed
 - The `BATCHHARBOR_*` tables now have the schema and the prefix of the Spring Batch tables, so two applications in one database no longer mix up their executions. With the default prefix `BATCH_` nothing changes. With another one, choose before the update: set `batchharbor.schema.table-prefix=BATCHHARBOR_` to keep the old tables, or stop the application and rename them, for example to `ORDERS_BATCHHARBOR_NODE`, `ORDERS_BATCHHARBOR_EXECUTION_NODE` and `ORDERS_BATCHHARBOR_AUDIT`. If you do neither, BatchHarbor does not see the old tables and warns about it when the application starts.
+- The constructors of `NodeRepository`, `NodeHeartbeat`, `ExecutionQueryRepository`, `AuditRepository`, `ActionService` and some other classes have new parameters. This matters only if your application declares its own beans of these types.
 
 ### Fixed
 - Restart asks for confirmation if the node died in the middle of a tasklet. After Recover it used to repeat all the work without a warning.
@@ -17,6 +18,7 @@
 - One execution with a status that Spring Batch does not have, for example a typo after a manual fix with SQL, no longer breaks every page of the console. It is shown as `Unknown`.
 - While the database does not answer, an open console adds one line per request to the log, not a stack trace of more than 80 lines. The API answers 503 instead of 500.
 - BatchHarbor stays off if Spring Batch keeps jobs in memory or in MongoDB, and the log says how to change that. The console used to open and show nothing but errors.
+- After a database outage longer than `heartbeat.stale-after`, live nodes looked dead until their next heartbeat. For several seconds their jobs were `STUCK`, and Recover was allowed although the jobs still worked. Now the time of the outage does not count.
 - If a class of the application extends `JdbcDefaultBatchConfiguration`, BatchHarbor takes the database and the table prefix from it. Without that it read the `BATCH_*` tables, or did not start with two `DataSource` beans.
 
 ## [0.2.3] - 2026-12-27

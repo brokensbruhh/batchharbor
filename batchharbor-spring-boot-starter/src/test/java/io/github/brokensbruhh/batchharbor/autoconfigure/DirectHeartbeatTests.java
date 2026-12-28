@@ -89,8 +89,8 @@ class DirectHeartbeatTests {
 
 	private NodeLiveness beatWhileThePoolIsBusy(UnaryOperator<DataSource> wrapper) throws SQLException {
 		DataSource dataSource = wrapper.apply(this.pool);
-		NodeHeartbeat heartbeat = new NodeHeartbeat(new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL, TABLES), MINUTE,
-				new DirectHeartbeat(dataSource, DatabaseDialect.POSTGRESQL, TABLES));
+		NodeHeartbeat heartbeat = new NodeHeartbeat(new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL, TABLES),
+				MINUTE, MINUTE.multipliedBy(2), new DirectHeartbeat(dataSource, DatabaseDialect.POSTGRESQL, TABLES));
 		try (Connection busy = this.pool.getConnection()) {
 			assertThat(busy.isClosed()).isFalse();
 			heartbeat.start();

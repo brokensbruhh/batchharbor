@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
@@ -89,9 +90,7 @@ public class ActionService implements DisposableBean {
 
 	private final JobStarts jobStarts;
 
-	private final String nodeId;
-
-	private final Duration staleAfter;
+	private final NodeHeartbeat heartbeat;
 
 	private final int poolSize;
 
@@ -105,25 +104,23 @@ public class ActionService implements DisposableBean {
 	private volatile boolean shuttingDown;
 
 	/**
-	 * @param nodeId id of this node
 	 * @param poolSize how many restarted jobs may run here at the same time
 	 */
 	public ActionService(JobRepository jobRepository, JobOperator jobOperator, JobLookup jobs,
 			ExecutionQueryRepository queries, NodeRepository nodes, AuditRepository audit, JobStarts jobStarts,
-			String nodeId, Duration staleAfter, int poolSize) {
-		this(jobRepository, jobOperator, jobs, queries, nodes, audit, jobStarts, nodeId, staleAfter, poolSize,
+			NodeHeartbeat heartbeat, int poolSize) {
+		this(jobRepository, jobOperator, jobs, queries, nodes, audit, jobStarts, heartbeat, poolSize,
 				(type, outcome, duration) -> {
 				});
 	}
 
 	/**
-	 * @param nodeId id of this node
 	 * @param poolSize how many restarted jobs may run here at the same time
 	 * @param listener notified after each non-replayed action attempt
 	 */
 	public ActionService(JobRepository jobRepository, JobOperator jobOperator, JobLookup jobs,
 			ExecutionQueryRepository queries, NodeRepository nodes, AuditRepository audit, JobStarts jobStarts,
-			String nodeId, Duration staleAfter, int poolSize, ActionListener listener) {
+			NodeHeartbeat heartbeat, int poolSize, ActionListener listener) {
 		this.jobRepository = jobRepository;
 		this.jobOperator = jobOperator;
 		this.jobs = jobs;
@@ -131,8 +128,7 @@ public class ActionService implements DisposableBean {
 		this.nodes = nodes;
 		this.audit = audit;
 		this.jobStarts = jobStarts;
-		this.nodeId = nodeId;
-		this.staleAfter = staleAfter;
+		this.heartbeat = heartbeat;
 		this.poolSize = poolSize;
 		this.listener = listener;
 		// Without a queue: a restart that waits for hours would surprise the operator.
@@ -260,7 +256,7 @@ public class ActionService implements DisposableBean {
 	private Optional<ActionRecord> lock(ActionRequest request, @Nullable String warning) {
 		for (int attempt = 1;; attempt++) {
 			try {
-				this.audit.begin(request, this.nodeId, warning);
+				this.audit.begin(request, this.heartbeat.nodeId(), warning);
 				return Optional.empty();
 			}
 			catch (DuplicateKeyException ex) {
@@ -281,7 +277,7 @@ public class ActionService implements DisposableBean {
 	}
 
 	private void releaseIfItsNodeIsDead(ActionRecord active) {
-		if (this.nodes.nodeLiveness(active.nodeId(), this.staleAfter) != NodeLiveness.DEAD) {
+		if (this.nodes.nodeLiveness(active.nodeId(), this.heartbeat.allowedSilence()) != NodeLiveness.DEAD) {
 			throw new ActionRejectedException(
 					"Another action is in progress: " + active.type() + " by " + active.user());
 		}
@@ -461,9 +457,10 @@ public class ActionService implements DisposableBean {
 			.stream()
 			.anyMatch((step) -> BatchStatus.FAILED.name().equals(step.status())
 					&& ExitStatus.EXECUTING.getExitCode().equals(step.exitCode()));
-		return new ActionPolicy.Facts(execution.status(), recovered, this.nodes.liveness(id, this.staleAfter),
-				this.nodes.isFinished(id), stepRunning, execution.attempts().get(0).id() == id, presence,
-				() -> interruptedTasklets(execution, job), () -> savedAfterDeath(execution.summary()));
+		return new ActionPolicy.Facts(execution.status(), recovered,
+				this.nodes.liveness(id, this.heartbeat.allowedSilence()), this.nodes.isFinished(id), stepRunning,
+				execution.attempts().get(0).id() == id, presence, () -> interruptedTasklets(execution, job),
+				() -> savedAfterDeath(execution.summary()));
 	}
 
 	/**
@@ -473,7 +470,7 @@ public class ActionService implements DisposableBean {
 	private boolean savedAfterDeath(ExecutionSummary execution) {
 		ExecutionSummary.Node node = execution.node();
 		return node != null && this.queries.findLastStepUpdate(execution.id())
-			.filter((it) -> it.isAfter(node.lastHeartbeatAt().plus(this.staleAfter.dividedBy(2))))
+			.filter((it) -> it.isAfter(node.lastHeartbeatAt().plus(this.heartbeat.staleAfter().dividedBy(2))))
 			.isPresent();
 	}
 

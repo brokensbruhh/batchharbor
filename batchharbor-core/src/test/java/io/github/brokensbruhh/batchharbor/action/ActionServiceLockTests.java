@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
@@ -73,7 +74,7 @@ class ActionServiceLockTests {
 		Job job = mock(Job.class);
 		given(job.isRestartable()).willReturn(true);
 		this.service = new ActionService(jobRepository, this.operator, (name) -> job, queries, this.nodes, this.audit,
-				new JobStarts(), "node", Duration.ofSeconds(60), 1);
+				new JobStarts(), new NodeHeartbeat(this.nodes, Duration.ofSeconds(10), Duration.ofSeconds(60)), 1);
 	}
 
 	/** The user gets an answer that makes sense, not "unexpected error". */

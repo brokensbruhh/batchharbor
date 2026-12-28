@@ -37,12 +37,13 @@ class BatchHarborHealthIndicatorTests {
 	private final CountDownLatch connection = new CountDownLatch(1);
 
 	private final BatchHarborHealthIndicator indicator = new BatchHarborHealthIndicator(this.heartbeat, this.nodes,
-			mock(ExecutionQueryRepository.class), Duration.ofMinutes(1), Clock.fixed(NOW, ZoneOffset.UTC));
+			mock(ExecutionQueryRepository.class), Clock.fixed(NOW, ZoneOffset.UTC));
 
 	@BeforeEach
 	void heartbeatWorks() {
 		given(this.heartbeat.nodeId()).willReturn("node-1");
 		given(this.heartbeat.isRunning()).willReturn(true);
+		given(this.heartbeat.staleAfter()).willReturn(Duration.ofMinutes(1));
 		given(this.heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(10));
 	}
 

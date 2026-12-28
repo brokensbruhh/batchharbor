@@ -22,6 +22,8 @@ import javax.sql.DataSource;
 import io.github.brokensbruhh.batchharbor.cleanup.NodeCleanup;
 import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,7 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.Mockito.mock;
 
 /**
  * Uses a table prefix and a time zone that differ from the defaults on purpose.
@@ -44,6 +47,9 @@ abstract class AbstractExecutionQueryRepositoryTests {
 	private static final String PREFIX = "ACME.BATCH_";
 
 	private static final BatchHarborTables OWN_TABLES = BatchHarborTables.nextTo(PREFIX);
+
+	private static final NodeHeartbeat HEARTBEAT = new NodeHeartbeat(mock(NodeRepository.class), Duration.ofSeconds(10),
+			Duration.ofSeconds(60));
 
 	/** UTC-9 or UTC-10, unlikely to be the zone of the machine that runs the tests. */
 	private static final ZoneId ZONE = ZoneId.of("America/Adak");
@@ -63,7 +69,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		this.batch = new BatchFixture(dataSource(), PREFIX);
 		this.batch.createSchema();
 		this.queries = new ExecutionQueryRepository(dataSource(), DatabaseDialect.detect(dataSource()),
-				new BatchTables(PREFIX), OWN_TABLES, ZONE, Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
+				new BatchTables(PREFIX), OWN_TABLES, ZONE, HEARTBEAT, Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	@BeforeEach
@@ -445,7 +451,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		};
 		ExecutionQueryRepository repo = new ExecutionQueryRepository(dataSource(),
 				DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), OWN_TABLES, ZONE,
-				Duration.ofSeconds(60), clock);
+				HEARTBEAT, clock);
 		ExecutionQueryRepository.DashboardReader reader = repo.dashboardReader();
 		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
 		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
