@@ -2,6 +2,7 @@ package io.github.brokensbruhh.batchharbor.action;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -14,6 +15,7 @@ import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -28,6 +30,9 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -41,6 +46,7 @@ import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -81,7 +87,7 @@ class ActionServiceLockTests {
 	@ParameterizedTest
 	@ValueSource(classes = { DuplicateKeyException.class, CannotAcquireLockException.class })
 	void rejectsTheActionIfTheLockIsNeverFree(Class<? extends RuntimeException> reason) {
-		willThrow(reason).given(this.audit).begin(any(), any(), any());
+		willThrow(reason).given(this.audit).begin(any(), any(), any(), any());
 
 		assertThatExceptionOfType(ActionRejectedException.class).isThrownBy(() -> this.service.execute(this.stop))
 			.withMessageContaining("Try again");
@@ -156,6 +162,36 @@ class ActionServiceLockTests {
 		verify(this.audit, timeout(10_000).times(12)).finish("key", ActionStatus.SUCCEEDED, null, null);
 		verify(this.operator).stop(any(JobExecution.class));
 		this.service.destroy();
+	}
+
+	/** Every attempt waits for the pool, which gives up after 30 seconds by default. */
+	@Test
+	@Timeout(5)
+	void answersWithoutTheDatabase() {
+		willAnswer((call) -> {
+			Thread.sleep(1500);
+			throw new CannotCreateTransactionException("timed out");
+		}).given(this.audit).finish(any(), any(), any(), any());
+		given(this.audit.find("key")).willReturn(Optional.empty())
+			.willThrow(new CannotGetJdbcConnectionException("timed out"));
+
+		assertThatExceptionOfType(CannotGetJdbcConnectionException.class)
+			.isThrownBy(() -> this.service.execute(this.stop));
+	}
+
+	@Test
+	void unlocksTheExecutionIfTheAnswerToTheCommitIsLost() {
+		willAnswer((call) -> {
+			call.getArgument(3, KeyHolder.class).getKeyList().add(Map.of("AUDIT_ID", 7L));
+			throw new DataAccessResourceFailureException("connection reset");
+		}).given(this.audit).begin(any(), any(), any(), any());
+		willThrow(DataAccessResourceFailureException.class).willDoNothing().given(this.audit).cancel(7L);
+
+		assertThatExceptionOfType(DataAccessResourceFailureException.class)
+			.isThrownBy(() -> this.service.execute(this.stop));
+
+		verify(this.audit, times(2)).cancel(7L);
+		verifyNoInteractions(this.operator);
 	}
 
 	/** The risk appears under the lock, and at the same moment the journal cannot be changed. */

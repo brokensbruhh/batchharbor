@@ -18,3 +18,11 @@ When the database is back, the last heartbeat of every node is older than `stale
 - A console that starts right after the outage does not know about it. Waiting for `stale-after` after every start was rejected: when the only node crashes and starts again, its old job would look `RUNNING` for one more minute.
 
 `NodesAfterAnOutageTests` cuts a console and a worker off the database and lets the console come back first.
+
+## The lock and the result of an action
+
+If the connection breaks during the commit of the lock, the lock may be saved, but the action fails. Such a lock was never released, and any other action was rejected with "Another action is in progress" until the node was restarted.
+
+`AuditRepository.begin` returns the id of the new row even if the commit has failed. `ActionService` deletes this row and keeps trying until the database is back. It does not delete by the `Idempotency-Key`: the user may have clicked again, and the row with this key may belong to the second request.
+
+The result of an action is recorded in the thread of the request, and the user waits for it. Ten attempts took more than five minutes, because without the database each of them waits for the connection pool, 30 seconds by default. Now there is no new attempt after 2 seconds, and the rest is done in the background.

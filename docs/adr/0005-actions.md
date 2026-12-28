@@ -19,7 +19,7 @@ Execution sequence:
 5. Run the `JobOperator` call, record the outcome, and clear `ACTIVE_EXECUTION_ID`.
 
 - If the node holding an `IN_PROGRESS` lock has an overdue heartbeat (`NodeLiveness.DEAD`), the next caller marks that lock `FAILED` and proceeds.
-- If the result cannot be recorded after 10 attempts, the node tries again every 2 seconds until it is recorded or the node shuts down. The caller gets the action as `IN_PROGRESS`.
+- If the result cannot be recorded after 10 attempts or 2 seconds, the node tries again every 2 seconds until it is recorded or the node shuts down. The caller gets the action as `IN_PROGRESS`. See also [ADR 0011](0011-lost-database.md).
 - `RECOVER` is denied while the node is alive, unless that node has set `FINISHED_AT` and the status is still running. See below.
 - `RECOVER` on a dead node requires confirmation if `BATCH_STEP_EXECUTION.LAST_UPDATED` is later than the last heartbeat by more than half of `stale-after`. A node that has died could not save a step that late, because `heartbeat.interval` is at most half of `stale-after`. Failed steps are ignored, since `JobOperator.recover` updates them too.
 - `JobOperator.restart` typically blocks until job completion, so restarts execute on a dedicated thread pool (`batchharbor.actions.pool-size`, no queue) and return as soon as `NodeTrackingListener.beforeJob` reports the new execution ID.

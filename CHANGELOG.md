@@ -19,6 +19,8 @@
 - While the database does not answer, an open console adds one line per request to the log, not a stack trace of more than 80 lines. The API answers 503 instead of 500.
 - BatchHarbor stays off if Spring Batch keeps jobs in memory or in MongoDB, and the log says how to change that. The console used to open and show nothing but errors.
 - After a database outage longer than `heartbeat.stale-after`, live nodes looked dead until their next heartbeat. For several seconds their jobs were `STUCK`, and Recover was allowed although the jobs still worked. Now the time of the outage does not count.
+- If the connection breaks at the moment when an action locks the execution, the execution no longer stays locked until the node is restarted.
+- An action no longer waits for several minutes if the database goes away in the middle of it. The result is recorded when the database is back.
 - If a class of the application extends `JdbcDefaultBatchConfiguration`, BatchHarbor takes the database and the table prefix from it. Without that it read the `BATCH_*` tables, or did not start with two `DataSource` beans.
 
 ## [0.2.3] - 2026-12-27

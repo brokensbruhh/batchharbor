@@ -47,6 +47,8 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 
 /**
  * Executes operator actions validated by {@link ActionPolicy} and records them in the audit log.
@@ -73,6 +75,8 @@ public class ActionService implements DisposableBean {
 	private static final int MAX_TYPES_TO_READ = 100;
 
 	private static final Duration START_TIMEOUT = Duration.ofSeconds(10);
+
+	private static final Duration PATIENCE = Duration.ofSeconds(2);
 
 	private static final Duration JOURNAL_RETRY = Duration.ofSeconds(2);
 
@@ -255,8 +259,9 @@ public class ActionService implements DisposableBean {
 	 */
 	private Optional<ActionRecord> lock(ActionRequest request, @Nullable String warning) {
 		for (int attempt = 1;; attempt++) {
+			KeyHolder id = new GeneratedKeyHolder();
 			try {
-				this.audit.begin(request, this.heartbeat.nodeId(), warning);
+				this.audit.begin(request, this.heartbeat.nodeId(), warning, id);
 				return Optional.empty();
 			}
 			catch (DuplicateKeyException ex) {
@@ -268,6 +273,14 @@ public class ActionService implements DisposableBean {
 			}
 			catch (ConcurrencyFailureException ex) {
 				logger.debug("Concurrent action lock conflict, retrying", ex);
+			}
+			catch (RuntimeException ex) {
+				Number record = id.getKey();
+				if (record != null) {
+					// The lock may be saved, only the answer to the commit is lost.
+					write("action " + request.key() + " has not started", () -> this.audit.cancel(record.longValue()));
+				}
+				throw ex;
 			}
 			if (attempt == MAX_ATTEMPTS) {
 				throw tooManyConflicts();
@@ -530,26 +543,29 @@ public class ActionService implements DisposableBean {
 				null);
 	}
 
-	/** Does not throw: until the result is recorded, nobody can do anything with the execution. */
 	private void finish(String key, ActionStatus status, @Nullable String message, @Nullable Long newExecutionId) {
-		Runnable update = () -> this.audit.finish(key, status, message, newExecutionId);
+		write("action " + key + " is " + status, () -> this.audit.finish(key, status, message, newExecutionId));
+	}
+
+	/** Does not throw: until this is recorded, nobody can do anything with the execution. */
+	private void write(String fact, Runnable update) {
 		try {
 			persist(update);
 		}
 		catch (RuntimeException ex) {
-			logger.warn("BatchHarbor could not record that action " + key + " is " + status + ", it will try again", ex);
-			finishLater(update);
+			logger.warn("BatchHarbor could not record that " + fact + ", it will try again", ex);
+			writeLater(update);
 		}
 	}
 
-	private void finishLater(Runnable update) {
+	private void writeLater(Runnable update) {
 		this.journal.schedule(() -> {
 			try {
 				update.run();
 			}
 			catch (RuntimeException | Error ex) {
 				logger.debug("BatchHarbor still could not record the result of an action", ex);
-				finishLater(update);
+				writeLater(update);
 			}
 		}, JOURNAL_RETRY.toMillis(), TimeUnit.MILLISECONDS);
 	}
@@ -566,13 +582,16 @@ public class ActionService implements DisposableBean {
 
 	/** Retries audit writes so a transient DB error does not leave the execution locked. */
 	private static void persist(Runnable update) {
+		long start = System.nanoTime();
 		for (int attempt = 1;; attempt++) {
 			try {
 				update.run();
 				return;
 			}
 			catch (RuntimeException ex) {
-				if (attempt == MAX_ATTEMPTS) {
+				// Without the database every attempt lasts as long as the timeout of the pool, and the
+				// user is waiting.
+				if (attempt == MAX_ATTEMPTS || System.nanoTime() - start > PATIENCE.toNanos()) {
 					throw ex;
 				}
 				pause(attempt);
