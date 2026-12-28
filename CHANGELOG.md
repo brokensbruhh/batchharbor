@@ -22,6 +22,7 @@
 - If the connection breaks at the moment when an action locks the execution, the execution no longer stays locked until the node is restarted.
 - An action no longer waits for several minutes if the database goes away in the middle of it. The result is recorded when the database is back.
 - If the database server disappeared without closing its connections, for example during a failover, the heartbeat waited for an answer forever, and the node looked dead until it was restarted. Now it gives up and opens another connection. This works with HikariCP.
+- If the application has CSRF protection off and CORS open for every site, a page of another site can no longer control jobs on behalf of an operator. This works over HTTPS.
 - Masking also hides signatures of temporary links to files in Azure, Amazon S3 and Google Cloud, keys in Azure connection strings, passwords in Oracle URLs, and the rest of a password after a quote or an at sign in it.
 - Masking hides the whole `Authorization` header. With a scheme like `Token` or `ApiKey` it hid only the name of the scheme and left the key itself.
 - If a class of the application extends `JdbcDefaultBatchConfiguration`, BatchHarbor takes the database and the table prefix from it. Without that it read the `BATCH_*` tables, or did not start with two `DataSource` beans.

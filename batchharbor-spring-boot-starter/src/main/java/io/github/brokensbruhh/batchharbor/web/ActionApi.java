@@ -31,10 +31,13 @@ import org.springframework.web.servlet.function.ServerResponse;
 public class ActionApi {
 
 	/**
-	 * Another site cannot send this header without permission, so it also protects from CSRF
-	 * when the host application has turned the protection of Spring Security off.
+	 * Another site cannot send this header unless the host application allows it with CORS. So it
+	 * also protects from CSRF when the protection of Spring Security is turned off.
 	 */
 	private static final String KEY_HEADER = "Idempotency-Key";
+
+	/** Browsers send it over HTTPS and to localhost, and a page cannot change it. */
+	private static final String SITE_HEADER = "Sec-Fetch-Site";
 
 	private static final Pattern VALID_KEY = Pattern.compile("[A-Za-z0-9_-]{8,64}");
 
@@ -73,6 +76,10 @@ public class ActionApi {
 	}
 
 	ServerResponse execute(ServerRequest request) {
+		String site = request.headers().firstHeader(SITE_HEADER);
+		if ("cross-site".equals(site) || "same-site".equals(site)) {
+			return JsonResponses.problem(HttpStatus.FORBIDDEN, "Another site may not control jobs", null);
+		}
 		String denial = this.access.actionDenial(request);
 		if (denial != null) {
 			return JsonResponses.problem(HttpStatus.FORBIDDEN, denial, null);
