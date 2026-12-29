@@ -2,14 +2,25 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+### Upgrading from 0.2.3
+- With the default prefix `BATCH_` there is nothing to do. The tables are the same, and nodes with 0.2.3 and 0.3.0 can run side by side during the update.
+- If your Spring Batch tables have another prefix or schema, the BatchHarbor tables get it too, for example `ORDERS_BATCHHARBOR_NODE` or `BILLING.BATCHHARBOR_NODE`. To keep the old ones, set `batchharbor.schema.table-prefix=BATCHHARBOR_` before the update. If several applications used them together, only one should keep them.
+- If your application declares its own beans of `NodeRepository`, `NodeHeartbeat`, `ExecutionQueryRepository`, `AuditRepository`, `ActionService` or some other classes of BatchHarbor, their constructors have new parameters.
+
 ### Added
 - After an ordinary failure the restart dialog names the tasklet steps that will start again from the beginning. For a partitioned step it also tells how many partitions.
 - Every page says at the bottom which time zone its times are in. Runs older than half a year show the year.
 - `batchharbor.schema.table-prefix` sets the prefix of the BatchHarbor tables.
 
 ### Changed
-- The `BATCHHARBOR_*` tables now have the schema and the prefix of the Spring Batch tables, so two applications in one database no longer mix up their executions. With the default prefix `BATCH_` nothing changes. With another one, choose before the update: set `batchharbor.schema.table-prefix=BATCHHARBOR_` to keep the old tables, or stop the application and rename them, for example to `ORDERS_BATCHHARBOR_NODE`, `ORDERS_BATCHHARBOR_EXECUTION_NODE` and `ORDERS_BATCHHARBOR_AUDIT`. If you do neither, BatchHarbor does not see the old tables and warns about it when the application starts.
-- The constructors of `NodeRepository`, `NodeHeartbeat`, `ExecutionQueryRepository`, `AuditRepository`, `ActionService` and some other classes have new parameters. This matters only if your application declares its own beans of these types.
+- The `BATCHHARBOR_*` tables have the schema and the prefix of the Spring Batch tables, so two applications in one database no longer mix up their executions.
+
+### Security
+- If the application has CSRF protection off and CORS open for every site, a page of another site can no longer control jobs on behalf of an operator. This works over HTTPS.
+- Masking also hides signatures of temporary links to files in Azure, Amazon S3 and Google Cloud, keys in Azure connection strings, passwords in Oracle URLs, and the rest of a password after a quote or an at sign in it.
+- Masking hides the whole `Authorization` header. With a scheme like `Token` or `ApiKey` it hid only the name of the scheme and left the key itself.
 
 ### Fixed
 - Restart asks for confirmation if the node died in the middle of a tasklet. After Recover it used to repeat all the work without a warning.
@@ -22,9 +33,6 @@
 - If the connection breaks at the moment when an action locks the execution, the execution no longer stays locked until the node is restarted.
 - An action no longer waits for several minutes if the database goes away in the middle of it. The result is recorded when the database is back.
 - If the database server disappeared without closing its connections, for example during a failover, the heartbeat waited for an answer forever, and the node looked dead until it was restarted. Now it gives up and opens another connection. This works with HikariCP.
-- If the application has CSRF protection off and CORS open for every site, a page of another site can no longer control jobs on behalf of an operator. This works over HTTPS.
-- Masking also hides signatures of temporary links to files in Azure, Amazon S3 and Google Cloud, keys in Azure connection strings, passwords in Oracle URLs, and the rest of a password after a quote or an at sign in it.
-- Masking hides the whole `Authorization` header. With a scheme like `Token` or `ApiKey` it hid only the name of the scheme and left the key itself.
 - `Show earlier` and `Back to newest` open the list at its top. `Back to newest` used to leave you at the end of the page.
 - The console keeps the place of a person who works with a keyboard or a screen reader: after opening another page, turning a page of a list and closing a dialog opened from the menu. A screen reader also tells the new state of an open run and a new warning in a dialog.
 - On a phone the menu with actions fits the screen, and a long parameter value takes the whole width.
@@ -129,7 +137,8 @@ Initial release:
 - `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
 - `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.
 
-[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.0...v0.2.1
