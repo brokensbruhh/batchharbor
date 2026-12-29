@@ -750,7 +750,7 @@ a {
     grid-column: 1 / -1;
   }
 
-  .steps td[data-label]::before {
+  .steps td[data-label]:not(:empty)::before {
     content: attr(data-label) ' ';
     color: var(--muted);
     font-family: 'Schibsted Grotesk Variable', sans-serif;

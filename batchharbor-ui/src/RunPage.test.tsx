@@ -227,6 +227,16 @@ it('tells what broke, where and why', async () => {
   expect(screen.queryByRole('table', { name: 'Attempts' })).toBeNull()
 })
 
+it('says 0 ms for a very short step and nothing for a step without an end', async () => {
+  runs[6] = failedImport({
+    steps: [step('checkFile', { endedAt: START, durationMs: 0 }), step('lost', { status: 'STARTED', endedAt: null, durationMs: null })],
+  })
+  render(<App />)
+  const table = await screen.findByRole('table', { name: 'Steps' })
+  const took = within(table).getAllByRole('row').slice(1).map((it) => cells(it)[2])
+  expect(took).toEqual(['0 ms', ''])
+})
+
 it('restarts and opens the new attempt', async () => {
   const user = userEvent.setup()
   answers = [() => json(action())]

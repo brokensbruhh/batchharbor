@@ -163,7 +163,7 @@ function Row({ row, time, isLive, isPart, children }: RowProps) {
           </span>
         )}
       </td>
-      <td data-label="Took">{row.startedAt !== null && isKnown && end > row.startedAt && formatDuration(end - row.startedAt)}</td>
+      <td data-label="Took">{row.startedAt !== null && isKnown && formatDuration(end - row.startedAt)}</td>
       <td className="number" data-label="Read">
         {formatNumber(row.read)}
       </td>
