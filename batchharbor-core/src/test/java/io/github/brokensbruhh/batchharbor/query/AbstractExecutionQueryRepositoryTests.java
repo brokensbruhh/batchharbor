@@ -10,6 +10,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
+import org.springframework.batch.core.BatchStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
@@ -94,6 +96,28 @@ abstract class AbstractExecutionQueryRepositoryTests {
 						expected.keySet().stream().filter((id) -> expected.get(id) == state).toList());
 		}
 		assertThat(this.queries.countStuck()).isEqualTo(3L);
+	}
+
+	/** A typo after a manual fix with SQL. Spring Batch cannot read such an execution at all. */
+	@Test
+	void statusThatSpringBatchDoesNotHaveIsUnknown() {
+		long typo = this.batch.execution("import", "FAIL");
+		this.batch.step(typo, "load", "DONE", START, START);
+		long empty = this.batch.execution("export", null);
+		long failed = this.batch.execution("cleanup", "FAILED");
+
+		Dashboard dashboard = this.queries.findDashboard(START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS));
+		assertThat(dashboard.jobs()).extracting(ExecutionSummary::state)
+			.containsExactly(ExecutionState.FAILED, ExecutionState.UNKNOWN, ExecutionState.UNKNOWN);
+		assertThat(dashboard.counts()).containsEntry(ExecutionState.UNKNOWN, 2L);
+		assertThat(list(ExecutionFilter.ofStates(ExecutionState.UNKNOWN))).extracting(ExecutionSummary::id)
+			.containsExactly(empty, typo);
+		assertThat(list(new ExecutionFilter(null, EnumSet.allOf(ExecutionState.class), null, null)))
+			.extracting(ExecutionSummary::id)
+			.containsExactly(failed, empty, typo);
+		ExecutionDetails details = this.queries.findExecution(typo).orElseThrow();
+		assertThat(details.status()).isEqualTo(BatchStatus.UNKNOWN);
+		assertThat(details.steps().get(0).status()).isEqualTo("UNKNOWN");
 	}
 
 	private long withNode(String status, int heartbeatAgeSeconds, boolean finished) {

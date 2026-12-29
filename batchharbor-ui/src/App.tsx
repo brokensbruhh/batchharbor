@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { ForbiddenError, get, SignedOutError, type Session } from './api'
+import { formatZone } from './format'
 import { ListPage } from './ListPage'
 import { useLive, useTicking, type Live } from './live'
 import { LogPage } from './LogPage'
@@ -46,6 +47,7 @@ export function App() {
           <Page route={route} live={live} now={clock + live.clockOffset} denial={session.data?.denial ?? null} />
         )}
       </main>
+      <footer>Times are in your time zone, {formatZone(clock)}</footer>
     </>
   )
 }

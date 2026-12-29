@@ -10,8 +10,12 @@ import { stepState } from './steps'
 import { StepTable } from './StepTable'
 import { usePolling } from './usePolling'
 
-/** Counters of a running step change all the time, and the live stream does not carry them. */
-const pauseAfter = (details: Details) => (isActive(details.execution.state) ? 2000 : 30_000)
+/**
+ * Counters of a running step change all the time, and the live stream does not carry them.
+ * With thousands of partitions this is megabytes, so such a run is loaded less often.
+ */
+const pauseAfter = ({ execution, steps }: Details) =>
+  isActive(execution.state) ? Math.min(Math.max(2000, steps.length), 30_000) : 30_000
 
 interface RunPageProps {
   id: number

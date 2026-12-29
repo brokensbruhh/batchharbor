@@ -17,6 +17,8 @@ import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.JobExecution;
@@ -237,6 +239,30 @@ abstract class AbstractTwoJvmTests {
 		}
 	}
 
+	/** The dead node may have made some of the calls, so the operator has to decide. */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void restartOfATaskletNeedsConfirmationAfterACrash(boolean stoppedBefore) throws Exception {
+		int total = 30;
+		String batch = "tasklet-crash-" + stoppedBefore;
+		try (WorkerJvm worker = startWorker("callBank", batch, total, 100)) {
+			long id = awaitBankCalls(batch, 5);
+			if (stoppedBefore) {
+				stop(id);
+			}
+			worker.crash();
+			await().atMost(TIMEOUT).until(() -> this.nodeRepository.liveness(id, STALE_AFTER) == NodeLiveness.DEAD);
+			act(ActionType.RECOVER, id, null);
+			int done = bankCalls(batch);
+
+			assertThatExceptionOfType(ConfirmationRequiredException.class).isThrownBy(() -> restart(id))
+				.withMessageContaining("callBankStep");
+
+			awaitEnd(act(ActionType.RESTART, id, "callBank"));
+			assertThat(bankCalls(batch)).isEqualTo(done + total);
+		}
+	}
+
 	/** The worst case that {@link ActionService} prevents: both nodes call the bank. */
 	@Test
 	void springBatchItselfRunsALiveTaskletTwiceAfterRecover() throws Exception {
@@ -307,7 +333,7 @@ abstract class AbstractTwoJvmTests {
 			assertThat(worker.awaitExit(TIMEOUT)).isTrue();
 
 			assertThatExceptionOfType(ConfirmationRequiredException.class).isThrownBy(() -> restart(id))
-				.withMessageEndingWith("before the stop: taskletWorker.");
+				.withMessageContaining("taskletWorker (");
 		}
 	}
 

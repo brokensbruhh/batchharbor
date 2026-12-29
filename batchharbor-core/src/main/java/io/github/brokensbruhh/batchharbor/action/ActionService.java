@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -33,6 +34,7 @@ import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.ExitStatus;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.launch.JobOperator;
@@ -62,6 +64,12 @@ public class ActionService implements DisposableBean {
 
 	/** Chunk steps built with the old API are tasklets too, but they do save their position. */
 	private static final String CHUNK_TASKLET = "org.springframework.batch.core.step.item.ChunkOrientedTasklet";
+
+	/** Spring Batch marks a failed step as abandoned if the flow of the job goes on after it. */
+	private static final Set<String> NEVER_REPEATED = Set.of(BatchStatus.COMPLETED.name(),
+			BatchStatus.ABANDONED.name());
+
+	private static final int MAX_TYPES_TO_READ = 100;
 
 	private static final Duration START_TIMEOUT = Duration.ofSeconds(10);
 
@@ -448,7 +456,12 @@ public class ActionService implements DisposableBean {
 		boolean stepRunning = execution.steps()
 			.stream()
 			.anyMatch((step) -> BatchStatus.valueOf(step.status()).isRunning());
-		return new ActionPolicy.Facts(execution.status(), this.nodes.liveness(id, this.staleAfter),
+		// Recover marks a running step as failed, but its exit code stays as it was at the start.
+		boolean recovered = execution.steps()
+			.stream()
+			.anyMatch((step) -> BatchStatus.FAILED.name().equals(step.status())
+					&& ExitStatus.EXECUTING.getExitCode().equals(step.exitCode()));
+		return new ActionPolicy.Facts(execution.status(), recovered, this.nodes.liveness(id, this.staleAfter),
 				this.nodes.isFinished(id), stepRunning, execution.attempts().get(0).id() == id, presence,
 				() -> interruptedTasklets(execution, job), () -> savedAfterDeath(execution.summary()));
 	}
@@ -465,8 +478,8 @@ public class ActionService implements DisposableBean {
 	}
 
 	/**
-	 * Steps that did not complete and have no saved position. The type comes from what Spring
-	 * Batch wrote down about the step, because a partition cannot be found in the job.
+	 * Steps that will run again and have no saved position. The type comes from what Spring Batch
+	 * wrote down about the step, because a partition cannot be found in the job.
 	 * @return null if the steps cannot be read
 	 */
 	private @Nullable List<String> interruptedTasklets(ExecutionDetails execution, @Nullable Job job) {
@@ -474,13 +487,13 @@ public class ActionService implements DisposableBean {
 			Collection<String> jobSteps = (job instanceof ListableStepLocator steps) ? steps.getStepNames() : List.of();
 			Map<StepGroup, List<ExecutionDetails.Step>> unfinished = execution.steps()
 				.stream()
-				.filter((step) -> step.startedAt() != null && !BatchStatus.COMPLETED.name().equals(step.status()))
+				.filter((step) -> step.startedAt() != null && !NEVER_REPEATED.contains(step.status()))
 				.collect(Collectors.groupingBy((step) -> StepGroup.of(step.name(), jobSteps), LinkedHashMap::new,
 						Collectors.toList()));
 			List<String> tasklets = new ArrayList<>();
 			unfinished.forEach((group, steps) -> {
 				if (isTasklet(steps)) {
-					tasklets.add(group.name());
+					tasklets.add(group.describe(steps.size()));
 				}
 			});
 			return tasklets;
@@ -488,14 +501,19 @@ public class ActionService implements DisposableBean {
 		catch (RuntimeException ex) {
 			// For example, a class from the saved context is not on this node. The execution must
 			// still be visible, and the policy asks for confirmation.
-			logger.warn("BatchHarbor could not read the steps of job execution " + execution.summary().id(), ex);
+			logger.warn("BatchHarbor could not read the steps of job execution " + execution.summary().id() + ": "
+					+ NestedExceptionUtils.getMostSpecificCause(ex));
 			return null;
 		}
 	}
 
-	/** All steps of a group have the same type, so the first saved type is used. */
+	/**
+	 * All steps of a group have the same type, so the first saved type is used. A crash leaves only
+	 * a few without a type. If there are many, the contexts were deleted, and reading them all would
+	 * take seconds.
+	 */
 	private boolean isTasklet(List<ExecutionDetails.Step> group) {
-		for (ExecutionDetails.Step member : group) {
+		for (ExecutionDetails.Step member : group.subList(0, Math.min(group.size(), MAX_TYPES_TO_READ))) {
 			StepExecution step = this.jobRepository.getStepExecution(member.id());
 			Object type = (step != null) ? step.getExecutionContext().get(STEP_TYPE_KEY) : null;
 			if (type != null) {
@@ -601,6 +619,11 @@ public class ActionService implements DisposableBean {
 			int colon = stepName.indexOf(':');
 			return (colon < 0 || jobSteps.contains(stepName)) ? new StepGroup(stepName, false)
 					: new StepGroup(stepName.substring(0, colon), true);
+		}
+
+		String describe(int unfinished) {
+			return !this.partitions ? this.name
+					: this.name + " (" + unfinished + ((unfinished == 1) ? " partition)" : " partitions)");
 		}
 
 	}

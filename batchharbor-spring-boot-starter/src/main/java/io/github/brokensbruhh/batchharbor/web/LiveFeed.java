@@ -51,6 +51,8 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 	private static final Log logger = LogFactory.getLog(LiveFeed.class);
 
+	static final String LOST_DATABASE = "BatchHarbor cannot read the database, see the application log";
+
 	private static final int MAX_CLIENTS = 200;
 
 	private static final int SENDER_THREADS = 32;
@@ -182,8 +184,7 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		try {
 			ApiModel.Update update = answer.get(MAX_WAIT.toMillis(), TimeUnit.MILLISECONDS);
 			if (update.stale()) {
-				throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-						"BatchHarbor cannot read the database, see the application log");
+				throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, LOST_DATABASE);
 			}
 			return update;
 		}

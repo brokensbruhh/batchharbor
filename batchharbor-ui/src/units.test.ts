@@ -5,7 +5,7 @@ import { STATES, type Dashboard, type Execution, type Step } from './api'
 import { describe, expect, it } from 'vitest'
 import { needAttention } from './ListPage'
 import { NO_FILTERS, parseHash, toHash, toQuery } from './filters'
-import { formatDuration } from './format'
+import { formatDuration, formatStart } from './format'
 import { chooseSpan, toBar } from './Tape'
 
 const NOW = Date.parse('2026-12-22T12:00:00Z')
@@ -57,6 +57,12 @@ it.each([
   [90_061_000, '1 d 1 h'],
 ])('formats %i ms as %s', (ms, text) => {
   expect(formatDuration(ms)).toBe(text)
+})
+
+it('shows the date of other days, and the year if it was long ago', () => {
+  expect(formatStart(hoursAgo(0), NOW)).toMatch(/^\d\d:\d\d:\d\d$/)
+  expect(formatStart(hoursAgo(24 * 60), NOW)).toMatch(/^2[34] Oct, \d\d:\d\d$/)
+  expect(formatStart(hoursAgo(24 * 365), NOW)).toMatch(/^2[123] Dec 2025, \d\d:\d\d$/)
 })
 
 describe('a bar on the tape', () => {
@@ -164,6 +170,14 @@ it('partitions are one row, also when some were done by an earlier run', () => {
     ['p2', null],
     ['p10', 1],
   ])
+})
+
+it('20,000 partitions in random order do not freeze the page', () => {
+  const steps = Array.from({ length: 20_000 }, (_, i) => step(`sync:p${(i * 7919) % 20_000}`))
+  const start = performance.now()
+  const [sync] = toRows({ execution: execution({ state: 'COMPLETED' }), doneEarlier: [], steps })
+  expect(performance.now() - start).toBeLessThan(1000)
+  expect(sync!.parts.slice(0, 3).map((it) => it.name)).toEqual(['p0', 'p1', 'p2'])
 })
 
 describe('runFingerprint', () => {

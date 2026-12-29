@@ -16,6 +16,7 @@ import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
@@ -28,6 +29,8 @@ import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.batch.core.step.ListableStepLocator;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.core.step.tasklet.TaskletStep;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.withSettings;
@@ -70,7 +74,7 @@ class InterruptedTaskletsTests {
 		Stream<ExecutionDetails.Step> partitions = LongStream.range(1000, 2000)
 			.mapToObj((id) -> step(id, "callBank:p" + id, "STOPPED"));
 
-		assertThat(restartWarning(partitions.toList())).contains("callBank.");
+		assertThat(restartWarning(partitions.toList())).contains("callBank (1000 partitions).");
 
 		verify(this.jobRepository).getStepExecution(1000);
 		verify(this.jobRepository, never()).getStepExecution(1001);
@@ -83,7 +87,17 @@ class InterruptedTaskletsTests {
 		saved(2, TASKLET);
 
 		assertThat(restartWarning(List.of(step(1, "callBank:p1", "STOPPED"), step(2, "callBank:p2", "STOPPED"))))
-			.contains("callBank.");
+			.contains("callBank (2 partitions).");
+	}
+
+	@Test
+	void givesUpIfNoPartitionHasAType() {
+		Stream<ExecutionDetails.Step> partitions = LongStream.range(0, 5000)
+			.mapToObj((id) -> step(id, "callBank:p" + id, "STOPPED"));
+
+		assertThat(restartWarning(partitions.toList())).isNull();
+
+		verify(this.jobRepository, times(100)).getStepExecution(anyLong());
 	}
 
 	@Test
@@ -92,7 +106,7 @@ class InterruptedTaskletsTests {
 		saved(2, TASKLET);
 
 		assertThat(restartWarning(List.of(step(1, "callBank", "STOPPED"), step(2, "callBank:p1", "STOPPED"))))
-			.contains("callBank.");
+			.contains("callBank (1 partition).");
 	}
 
 	@Test
@@ -105,24 +119,60 @@ class InterruptedTaskletsTests {
 			.contains("bank:call.");
 	}
 
+	/** A flow that goes on after a failed step marks that step as abandoned, and it never runs again. */
 	@Test
-	void readsNothingIfAllStepsAreCompleted() {
-		assertThat(restartWarning(List.of(step(1, "load", "COMPLETED")))).isNull();
+	void readsNothingIfNoStepRunsAgain() {
+		assertThat(restartWarning(List.of(step(1, "load", "COMPLETED"), step(2, "callBank", "ABANDONED")))).isNull();
 
 		verifyNoInteractions(this.jobRepository);
 	}
 
+	/** Recover marks a running step as failed, but its exit code stays as it was at the start. */
+	@Test
+	void asksForConfirmationAfterRecover() {
+		saved(1, TASKLET);
+
+		ActionDecision restart = restart(BatchStatus.FAILED, List.of(step(1, "callBank", "FAILED", "EXECUTING")));
+
+		assertThat(restart.warning()).contains("callBank.");
+	}
+
+	@Test
+	void onlyNamesTheStepAfterAnOrdinaryFailure() {
+		saved(1, TASKLET);
+
+		ActionDecision restart = restart(BatchStatus.FAILED, List.of(step(1, "callBank", "FAILED")));
+
+		assertThat(restart.warning()).isNull();
+		assertThat(restart.note()).contains("callBank.");
+	}
+
+	/** An open page of the job asks for this again and again. */
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void explainsInOneLineWhyTheStepsCannotBeRead(CapturedOutput output) {
+		given(this.jobRepository.getStepExecution(1)).willThrow(new IllegalArgumentException(
+				"Unable to deserialize the execution context", new ClassNotFoundException("com.acme.Position")));
+
+		assertThat(restartWarning(List.of(step(1, "callBank", "STOPPED")))).contains("could not read its steps");
+
+		assertThat(output).contains("ClassNotFoundException: com.acme.Position").doesNotContain("\tat ");
+	}
+
 	private @Nullable String restartWarning(List<ExecutionDetails.Step> steps) {
-		ExecutionSummary summary = new ExecutionSummary(1, 1, "job", ExecutionState.STOPPED, Instant.EPOCH,
-				Instant.EPOCH, null, null);
-		ExecutionDetails execution = new ExecutionDetails(summary, BatchStatus.STOPPED, null, null, null, List.of(),
-				steps, List.of(), List.of(summary), 1, 1);
+		return restart(BatchStatus.STOPPED, steps).warning();
+	}
+
+	private ActionDecision restart(BatchStatus status, List<ExecutionDetails.Step> steps) {
+		ExecutionSummary summary = new ExecutionSummary(1, 1, "job", ExecutionState.valueOf(status.name()),
+				Instant.EPOCH, Instant.EPOCH, null, null);
+		ExecutionDetails execution = new ExecutionDetails(summary, status, null, null, null, List.of(), steps,
+				List.of(), List.of(summary), 1, 1);
 		return this.service.decisions(execution)
 			.stream()
 			.filter((it) -> it.type() == ActionType.RESTART)
 			.findFirst()
-			.orElseThrow()
-			.warning();
+			.orElseThrow();
 	}
 
 	private void saved(long id, @Nullable String type) {
@@ -135,7 +185,12 @@ class InterruptedTaskletsTests {
 	}
 
 	private static ExecutionDetails.Step step(long id, String name, String status) {
-		return new ExecutionDetails.Step(id, name, status, Instant.EPOCH, Instant.EPOCH, null, 0, 0, 0, 0, 0, 0, null);
+		return step(id, name, status, status);
+	}
+
+	private static ExecutionDetails.Step step(long id, String name, String status, String exitCode) {
+		return new ExecutionDetails.Step(id, name, status, exitCode, Instant.EPOCH, Instant.EPOCH, null, 0, 0, 0, 0, 0,
+				0, null);
 	}
 
 }

@@ -20,7 +20,12 @@ import io.github.brokensbruhh.batchharbor.query.Page;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerRequest;
@@ -70,6 +75,7 @@ public class ConsoleApi {
 					(api) -> api.GET("/session", this.actions::session)
 						.add(protectedRoutes())
 						.onError(ApiException.class, (ex, request) -> expectedError((ApiException) ex))
+						.onError(ConsoleApi::isDatabaseLost, this::lostDatabase)
 						.onError(Throwable.class, this::unexpectedError))
 			.build();
 	}
@@ -146,6 +152,20 @@ public class ConsoleApi {
 
 	private ServerResponse expectedError(ApiException ex) {
 		return JsonResponses.problem(ex.status(), ex.getMessage(), null);
+	}
+
+	/** There is no connection, or it broke, or the answer took too long. */
+	private static boolean isDatabaseLost(Throwable ex) {
+		return ex instanceof TransactionException || ex instanceof DataAccessResourceFailureException
+				|| ex instanceof RecoverableDataAccessException || ex instanceof QueryTimeoutException
+				|| ex instanceof TransientDataAccessResourceException;
+	}
+
+	private ServerResponse lostDatabase(Throwable ex, ServerRequest request) {
+		// An open page repeats its requests, so without the stack trace. LiveFeed writes it once.
+		Throwable cause = (ex.getCause() != null) ? ex.getCause() : ex;
+		logger.warn("BatchHarbor could not handle " + request.method() + " " + request.path() + ": " + cause);
+		return JsonResponses.problem(HttpStatus.SERVICE_UNAVAILABLE, LiveFeed.LOST_DATABASE, null);
 	}
 
 	private ServerResponse unexpectedError(Throwable ex, ServerRequest request) {

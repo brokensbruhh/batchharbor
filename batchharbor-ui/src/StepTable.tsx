@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Details, Execution } from './api'
 import { StateLabel } from './ExecutionTable'
 import { formatDuration, formatNumber, isActive, silentSince } from './format'
 import { runHash } from './route'
 import { toRows, type StepRow } from './steps'
+
+/** Partitions shown at once: every row is drawn again each second. The ones with problems come first. */
+const PAGE = 500
 
 interface Window {
   start: number
@@ -26,8 +29,10 @@ function windowOf(execution: Execution, rows: StepRow[], now: number): Window {
 }
 
 export function StepTable({ details, now }: { details: Details; now: number }) {
-  const [open, setOpen] = useState<string[]>([])
-  const rows = toRows(details)
+  // How many partitions of each step are shown.
+  const [shown, setShown] = useState(new Map<string, number>())
+  // The clock ticks every second, but the steps change only when they are loaded again.
+  const rows = useMemo(() => toRows(details), [details])
   if (rows.length === 0) {
     return (
       <section>
@@ -37,7 +42,8 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
     )
   }
   const time = windowOf(details.execution, rows, now)
-  const toggle = (name: string) => setOpen(open.includes(name) ? open.filter((it) => it !== name) : [...open, name])
+  const show = (name: string, count: number) => setShown(new Map(shown).set(name, count))
+  const isLive = isActive(details.execution.state)
   return (
     <table className="steps">
       <caption>Steps</caption>
@@ -58,24 +64,36 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
         </tr>
       </thead>
       <tbody>
-        {rows.flatMap((row) => [
-          <Row key={row.name} row={row} time={time} isLive={isActive(details.execution.state)}>
-            {row.parts.length > 0 ? (
-              <button className="partitions" aria-expanded={open.includes(row.name)} onClick={() => toggle(row.name)}>
-                {row.name} <span className="muted">{countParts(row.parts)}</span>
-              </button>
-            ) : (
-              row.name
-            )}
-          </Row>,
-          ...(open.includes(row.name)
-            ? row.parts.map((part) => (
-                <Row key={`${row.name}:${part.name}`} row={part} time={time} isLive={isActive(details.execution.state)} isPart>
-                  {part.name}
-                </Row>
-              ))
-            : []),
-        ])}
+        {rows.flatMap((row) => {
+          const count = shown.get(row.name) ?? 0
+          const hidden = row.parts.length - count
+          return [
+            <Row key={row.name} row={row} time={time} isLive={isLive}>
+              {row.parts.length > 0 ? (
+                <button className="partitions" aria-expanded={count > 0} onClick={() => show(row.name, count > 0 ? 0 : PAGE)}>
+                  {row.name} <span className="muted">{countParts(row.parts)}</span>
+                </button>
+              ) : (
+                row.name
+              )}
+            </Row>,
+            ...row.parts.slice(0, count).map((part) => (
+              <Row key={`${row.name}:${part.name}`} row={part} time={time} isLive={isLive} isPart>
+                {part.name}
+              </Row>
+            )),
+            count > 0 && hidden > 0 && (
+              <tr key={`${row.name}:`}>
+                <td />
+                <td colSpan={5} className="is-part">
+                  <button onClick={() => show(row.name, count + PAGE)}>
+                    Show {Math.min(PAGE, hidden)} more{hidden > PAGE && ` of ${formatNumber(hidden)}`}
+                  </button>
+                </td>
+              </tr>
+            ),
+          ]
+        })}
       </tbody>
     </table>
   )
@@ -83,7 +101,7 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
 
 function countParts(parts: StepRow[]): string {
   const done = parts.filter((it) => it.state === 'COMPLETED').length
-  return `${done} of ${parts.length} partitions done`
+  return `${formatNumber(done)} of ${formatNumber(parts.length)} partitions done`
 }
 
 interface RowProps {

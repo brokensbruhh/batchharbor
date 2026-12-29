@@ -89,7 +89,9 @@ public class ExecutionQueryRepository {
 				+ " > :staleAfter OR x.FINISHED_AT IS NOT NULL)";
 		this.state = "CASE WHEN " + this.stuck + " THEN 'STUCK' WHEN e.STATUS IN ('STARTING', 'STARTED') THEN 'RUNNING' "
 				+ "WHEN e.STATUS = 'STOPPING' OR (e.STATUS = 'STOPPED' AND x.FINISHED_AT IS NULL AND "
-				+ this.heartbeatAge + " <= :staleAfter) THEN 'STOPPING' ELSE e.STATUS END";
+				+ this.heartbeatAge + " <= :staleAfter) THEN 'STOPPING' WHEN e.STATUS = 'STOPPED' THEN 'STOPPED' "
+				+ "WHEN e.STATUS = 'COMPLETED' THEN 'COMPLETED' WHEN e.STATUS = 'FAILED' THEN 'FAILED' "
+				+ "WHEN e.STATUS = 'ABANDONED' THEN 'ABANDONED' ELSE 'UNKNOWN' END";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
 		// would have to sort the whole history to return one page.
 		this.selectSummary = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID, e.JOB_INSTANCE_ID, i.JOB_NAME, "
@@ -132,9 +134,12 @@ public class ExecutionQueryRepository {
 		}
 		if (!filter.states().isEmpty()) {
 			// The first condition lets the database use an index on STATUS.
-			conditions.add("e.STATUS IN (:statuses)");
+			conditions.add(filter.states().contains(ExecutionState.UNKNOWN)
+					? "(e.STATUS IN (:statuses) OR e.STATUS IS NULL OR e.STATUS NOT IN (:allStatuses))"
+					: "e.STATUS IN (:statuses)");
 			conditions.add(this.state + " IN (:states)");
 			params.put("statuses", possibleStatuses(filter.states()));
+			params.put("allStatuses", possibleStatuses(EnumSet.allOf(ExecutionState.class)));
 			params.put("states", names(filter.states()));
 		}
 		params.put("limit", size + 1);
@@ -176,8 +181,9 @@ public class ExecutionQueryRepository {
 			.param("id", id)
 			.query((rs, rowNum) -> {
 				ExecutionSummary summary = toSummary(rs);
-				return new ExecutionDetails(summary, BatchStatus.valueOf(rs.getString("STATUS")), rs.getString("EXIT_CODE"), rs.getString("FAILURE_CAUSE"),
-						emptyToNull(rs.getString("EXIT_MESSAGE")), List.of(), List.of(), List.of(), List.of(), 0, 0);
+				return new ExecutionDetails(summary, toStatus(rs.getString("STATUS")), rs.getString("EXIT_CODE"),
+						rs.getString("FAILURE_CAUSE"), emptyToNull(rs.getString("EXIT_MESSAGE")), List.of(), List.of(),
+						List.of(), List.of(), 0, 0);
 			})
 			.optional()
 			.map((it) -> {
@@ -255,8 +261,8 @@ public class ExecutionQueryRepository {
 
 	private List<ExecutionDetails.Step> findSteps(ExecutionSummary execution) {
 		return this.jdbc
-			.sql("SELECT STEP_EXECUTION_ID, STEP_NAME, STATUS, START_TIME, END_TIME, READ_COUNT, WRITE_COUNT, "
-					+ "FILTER_COUNT, READ_SKIP_COUNT + PROCESS_SKIP_COUNT + WRITE_SKIP_COUNT AS SKIP_COUNT, "
+			.sql("SELECT STEP_EXECUTION_ID, STEP_NAME, STATUS, EXIT_CODE, START_TIME, END_TIME, READ_COUNT, "
+					+ "WRITE_COUNT, FILTER_COUNT, READ_SKIP_COUNT + PROCESS_SKIP_COUNT + WRITE_SKIP_COUNT AS SKIP_COUNT, "
 					+ "COMMIT_COUNT, ROLLBACK_COUNT, EXIT_MESSAGE FROM " + this.tables.stepExecution()
 					+ " WHERE JOB_EXECUTION_ID = :id ORDER BY STEP_EXECUTION_ID")
 			.param("id", execution.id())
@@ -269,7 +275,7 @@ public class ExecutionQueryRepository {
 					endedAt = startedAt.isAfter(execution.endedAt()) ? startedAt : execution.endedAt();
 				}
 				return new ExecutionDetails.Step(rs.getLong("STEP_EXECUTION_ID"), rs.getString("STEP_NAME"),
-						rs.getString("STATUS"), startedAt, endedAt,
+						toStatus(rs.getString("STATUS")).name(), rs.getString("EXIT_CODE"), startedAt, endedAt,
 						duration(startedAt, endedAt, execution.state().isActive()), rs.getLong("READ_COUNT"),
 						rs.getLong("WRITE_COUNT"), rs.getLong("FILTER_COUNT"), rs.getLong("SKIP_COUNT"),
 						rs.getLong("COMMIT_COUNT"), rs.getLong("ROLLBACK_COUNT"),
@@ -426,6 +432,16 @@ public class ExecutionQueryRepository {
 	private static @Nullable Instant toInstant(ResultSet rs, String column, ZoneId zone) throws SQLException {
 		LocalDateTime value = rs.getObject(column, LocalDateTime.class);
 		return (value != null) ? value.atZone(zone).toInstant() : null;
+	}
+
+	/** The status may have been changed by hand, with a typo. Spring Batch cannot read such an execution. */
+	private static BatchStatus toStatus(@Nullable String value) {
+		for (BatchStatus status : BatchStatus.values()) {
+			if (status.name().equals(value)) {
+				return status;
+			}
+		}
+		return BatchStatus.UNKNOWN;
 	}
 
 	private static Set<String> possibleStatuses(Set<ExecutionState> states) {

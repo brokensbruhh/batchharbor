@@ -13,14 +13,26 @@ export const STATE_LABELS: Record<ExecutionState, string> = {
 
 const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const dayAndTime = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const dayOfYear = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 const mark = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
 const number = new Intl.NumberFormat('en-GB')
 const full = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeStyle: 'long' })
+const zone = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short' })
 
-/** Only the time for today, the date as well for other days. */
+const HALF_A_YEAR = 182 * 24 * 3_600_000
+
+/** Only the time for today, the date as well for other days, and the year if it was long ago. */
 export function formatStart(iso: string, now: number): string {
   const date = new Date(iso)
-  return date.toDateString() === new Date(now).toDateString() ? time.format(date) : dayAndTime.format(date)
+  if (date.toDateString() === new Date(now).toDateString()) {
+    return time.format(date)
+  }
+  return (now - date.getTime() > HALF_A_YEAR ? dayOfYear : dayAndTime).format(date)
+}
+
+/** Time zone of the browser, for example "GMT+5". In summer it may be another one. */
+export function formatZone(now: number): string {
+  return zone.formatToParts(now).find((it) => it.type === 'timeZoneName')!.value
 }
 
 export function formatMark(at: number): string {

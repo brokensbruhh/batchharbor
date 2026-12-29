@@ -20,6 +20,7 @@ import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionState;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -160,18 +161,18 @@ class LostJobEndTests {
 		await().atMost(TIMEOUT).until(() -> nodes.liveness(id, Duration.ofSeconds(2)) == NodeLiveness.ALIVE);
 		assertThat(application.getBean(JobStarts.class).running()).isEmpty();
 
-		assertThat(act(id, ActionType.RECOVER).status()).isEqualTo(ActionStatus.SUCCEEDED);
-		long next = act(id, ActionType.RESTART).newExecutionId();
+		assertThat(act(id, ActionType.RECOVER, null).status()).isEqualTo(ActionStatus.SUCCEEDED);
+		// The result of its only step is lost too, and that step has no saved position.
+		long next = act(id, ActionType.RESTART, "probe").newExecutionId();
 
 		await().atMost(TIMEOUT)
 			.until(() -> queries.findExecution(next).orElseThrow().summary().state() == ExecutionState.COMPLETED);
 		assertThat(queries.countStuck()).isZero();
 	}
 
-	/** Without a confirmation: there is nothing to warn about. */
-	private static ActionRecord act(long id, ActionType type) {
+	private static ActionRecord act(long id, ActionType type, @Nullable String confirmation) {
 		return application.getBean(ActionService.class)
-			.execute(new ActionRequest(UUID.randomUUID().toString(), id, type, "test", null, null));
+			.execute(new ActionRequest(UUID.randomUUID().toString(), id, type, "test", null, confirmation));
 	}
 
 }

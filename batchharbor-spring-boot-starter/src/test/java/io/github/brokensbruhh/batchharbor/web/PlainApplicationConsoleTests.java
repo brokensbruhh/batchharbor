@@ -21,6 +21,7 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -112,6 +113,20 @@ class PlainApplicationConsoleTests extends AbstractConsoleTests {
 		assertThat(counts.get("COMPLETED").asLong()).isPositive();
 		assertThat(counts.get("STUCK").asLong()).isZero();
 		assertThat(this.console.json("/jobs").valueStream().map((it) -> it.get("jobName").asString())).contains("good");
+	}
+
+	/** One such row used to break every page. */
+	@Test
+	void typoInTheStatusDoesNotBreakTheConsole(@Autowired JdbcTemplate jdbc) throws Exception {
+		long id = run(this.leaking, numbered(300)).getId();
+		jdbc.update("UPDATE BATCH_JOB_EXECUTION SET STATUS = 'DONE' WHERE JOB_EXECUTION_ID = ?", id);
+		jdbc.update("UPDATE BATCH_STEP_EXECUTION SET STATUS = 'DONE' WHERE JOB_EXECUTION_ID = ?", id);
+
+		assertThat(this.console.json("/executions").get("items").get(0).get("state").asString()).isEqualTo("UNKNOWN");
+		assertThat(this.console.json("/overview").get("counts").get("UNKNOWN").asLong()).isEqualTo(1);
+		JsonNode details = this.console.json("/executions/" + id);
+		assertThat(details.get("execution").get("state").asString()).isEqualTo("UNKNOWN");
+		assertThat(details.get("steps").get(0).get("status").asString()).isEqualTo("UNKNOWN");
 	}
 
 	@ParameterizedTest
