@@ -227,14 +227,21 @@ it('tells what broke, where and why', async () => {
   expect(screen.queryByRole('table', { name: 'Attempts' })).toBeNull()
 })
 
-it('says 0 ms for a very short step and nothing for a step without an end', async () => {
+it('says 0 ms for a very short step and nothing if the time is unknown', async () => {
   runs[6] = failedImport({
-    steps: [step('checkFile', { endedAt: START, durationMs: 0 }), step('lost', { status: 'STARTED', endedAt: null, durationMs: null })],
+    steps: [
+      step('checkFile', { endedAt: START, durationMs: 0 }),
+      step('lost', { status: 'STARTED', endedAt: null, durationMs: null }),
+      // The node died at once, and then somebody pressed Recover.
+      step('recovered', { status: 'FAILED', endedAt: START, durationMs: null }),
+      step('part:a', { status: 'FAILED', endedAt: START, durationMs: null }),
+      step('part:b', { status: 'FAILED', endedAt: START, durationMs: null }),
+    ],
   })
   render(<App />)
   const table = await screen.findByRole('table', { name: 'Steps' })
   const took = within(table).getAllByRole('row').slice(1).map((it) => cells(it)[2])
-  expect(took).toEqual(['0 ms', ''])
+  expect(took).toEqual(['0 ms', '', '', ''])
 })
 
 it('restarts and opens the new attempt', async () => {

@@ -10,6 +10,8 @@ export interface StepRow {
   startedAt: number | null
   /** Null while active or when end time is unknown. */
   endedAt: number | null
+  /** Null if unknown, for example because the node died right after the start. */
+  durationMs: number | null
   read: number
   written: number
   filtered: number
@@ -52,6 +54,7 @@ export function toRows({ execution, steps, doneEarlier }: Pick<Details, 'executi
     state: 'COMPLETED',
     startedAt: null,
     endedAt: null,
+    durationMs: null,
   }))
   const isPart = (it: StepRow) => it.name.includes(':')
   const rows = new Map<string, StepRow[]>()
@@ -79,13 +82,16 @@ function alarm({ state }: StepRow): number {
 function toGroup(name: string, parts: StepRow[]): StepRow {
   const sum = (field: 'read' | 'written' | 'filtered' | 'skipped' | 'rollbacks') => parts.reduce((total, it) => total + it[field], 0)
   const mine = parts.filter((it) => it.startedAt !== null)
+  const startedAt = mine.length > 0 ? Math.min(...mine.map((it) => it.startedAt!)) : null
+  const endedAt = mine.length > 0 && mine.every((it) => it.endedAt !== null) ? Math.max(...mine.map((it) => it.endedAt!)) : null
   return {
     name,
     doneIn: null,
     // Pick highest-severity non-completed partition state, otherwise COMPLETED.
     state: STATES.find((state) => state !== 'COMPLETED' && parts.some((it) => it.state === state)) ?? 'COMPLETED',
-    startedAt: mine.length > 0 ? Math.min(...mine.map((it) => it.startedAt!)) : null,
-    endedAt: mine.length > 0 && mine.every((it) => it.endedAt !== null) ? Math.max(...mine.map((it) => it.endedAt!)) : null,
+    startedAt,
+    endedAt,
+    durationMs: startedAt !== null && endedAt !== null && mine.some((it) => it.durationMs !== null) ? endedAt - startedAt : null,
     read: sum('read'),
     written: sum('written'),
     filtered: sum('filtered'),

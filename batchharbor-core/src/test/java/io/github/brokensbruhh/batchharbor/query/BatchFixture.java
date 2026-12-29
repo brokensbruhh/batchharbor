@@ -98,11 +98,16 @@ class BatchFixture {
 	}
 
 	void step(long executionId, String name, String status, LocalDateTime start, @Nullable LocalDateTime end) {
+		step(executionId, name, status, status, start, end);
+	}
+
+	void step(long executionId, String name, String status, String exitCode, LocalDateTime start,
+			@Nullable LocalDateTime end) {
 		this.jdbc.update("INSERT INTO " + this.prefix + "STEP_EXECUTION (STEP_EXECUTION_ID, VERSION, STEP_NAME, "
-				+ "JOB_EXECUTION_ID, CREATE_TIME, START_TIME, END_TIME, STATUS, COMMIT_COUNT, READ_COUNT, FILTER_COUNT, "
+				+ "JOB_EXECUTION_ID, CREATE_TIME, START_TIME, END_TIME, STATUS, EXIT_CODE, COMMIT_COUNT, READ_COUNT, FILTER_COUNT, "
 				+ "WRITE_COUNT, READ_SKIP_COUNT, WRITE_SKIP_COUNT, PROCESS_SKIP_COUNT, ROLLBACK_COUNT, EXIT_MESSAGE) "
-				+ "VALUES (?, 0, ?, ?, ?, ?, ?, ?, 7, 100, 5, 90, 1, 2, 3, 4, 'boom')", ++this.lastId, name, executionId,
-				start, start, end, status);
+				+ "VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, 7, 100, 5, 90, 1, 2, 3, 4, 'boom')", ++this.lastId, name,
+				executionId, start, start, end, status, exitCode);
 	}
 
 	/** Records which node runs the execution and how long ago the node was seen. */
