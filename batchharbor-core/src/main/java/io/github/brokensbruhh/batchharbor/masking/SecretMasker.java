@@ -56,15 +56,18 @@ public class SecretMasker {
 	/** For example, response="6629", and in JSON response=\"6629\". */
 	private static final String FIELD = "[\\w.-]{1,40}=(?:\\\\{0,3}\"(?=[^\\s,;\\]})])[^\"\r\n]*+\"?+|[^\\s,\"'\\]}]*+)";
 
+	/** There may be two such headers in one line. The name of the second one is not a key. */
+	private static final String NEXT_HEADER = "[\\W&&\\S]{0,5}[\\w-]{0,40}authorization[\"']?\\s{0,5}[=:]";
+
 	/**
 	 * A scheme, and after it a word or, as in Digest, a list of fields. A scheme that is not well
 	 * known is hidden too, because it may be a key without any scheme.
 	 */
 	private static final Pattern AUTHORIZATION = Pattern
 		.compile("(?i)(authorization[\"']?\\s{0,5}[=:]\\h{0,5}[\\[\"']{0,2})"
-				+ "(?:((?:bearer|basic|digest|negotiate)\\h{1,5})|" + WORD + "\\h{1,5})?"
-				+ "(?:(?=[\\w.-]{1,40}=[\\w\"\\\\])" + FIELD + "(?:\\h{0,5},\\h{0,5}" + FIELD + ")*+|" + WORD + ")"
-				+ "(?=(\\h?))");
+				+ "(?:((?:bearer|basic|digest|negotiate)\\h{1,5})|" + WORD + "\\h{1,5}(?!" + NEXT_HEADER + "))?"
+				+ "(?:(?=[\\w.-]{1,40}=[\\w\"\\\\])" + FIELD + "(?:\\h{0,5},\\h{0,5}(?!" + NEXT_HEADER + ")"
+				+ FIELD + ")*+|" + WORD + ")(?=(\\h?))");
 
 	private static final Pattern COOKIE = Pattern
 		.compile("(?i)(cookies?[\"']?\\s{0,5}[=:]\\s{0,5})(?:\"[^\"]*\"|'[^']*'|[^\\s;,]++(?:;\\s{0,5}[^\\s;,]++)*+)");

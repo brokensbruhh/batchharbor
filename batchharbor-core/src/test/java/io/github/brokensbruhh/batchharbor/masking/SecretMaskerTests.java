@@ -70,6 +70,8 @@ class SecretMaskerTests {
 			{"Authorization":"OAuth oauth_token=\\"a\\", oauth_signature=\\"b=\\"", "id": 5} | {"Authorization":"******", "id": 5}
 			Authorization: Digest username="ann", response="66         | Authorization: Digest ******
 			Payment{authorization=834512, amount=10, status=DECLINED}  | Payment{authorization=******, amount=10, status=DECLINED}
+			Authorization: abc Proxy-Authorization: Token def rejected | Authorization: ****** ****** Proxy-Authorization: ****** ****** rejected
+			{Authorization=Digest a="b", c="d", Proxy-Authorization=Token def} | {Authorization=Digest ******, Proxy-Authorization=******}
 			""")
 	void hidesTheWholeAuthorizationHeader(String text, String expected) {
 		assertMasked(text, expected);

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Security
+- If one line of an error has both `Authorization` and `Proxy-Authorization`, masking hides both keys. The second one could stay visible.
+
 ### Fixed
 - An error no longer loses the word after a hidden `Authorization` header. The console showed `Authorization: Token abc rejected` as `Authorization: ******`, without `rejected`.
 
