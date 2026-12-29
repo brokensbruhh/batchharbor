@@ -3,6 +3,9 @@ import { expect, openRun, runState, signIn, step, test, title } from './console.
 test('a viewer sees everything but changes nothing', async ({ page }) => {
   await signIn(page, 'viewer')
   await expect(page.getByRole('button', { name: 'Repair the payment file' })).toHaveCount(0)
+  await page.goto('/batchharbor/')
+  // The link does not cover the row, so its text can be selected and the time shows the full date.
+  await page.getByRole('row').filter({ hasText: 'buildReports' }).first().locator('time').hover()
   await openRun(page, 'Failed', 'importPayments', 60_000)
 
   await expect(page.getByRole('heading', { name: 'Error in savePayments' })).toBeVisible()

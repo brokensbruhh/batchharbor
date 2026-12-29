@@ -323,8 +323,8 @@ tbody th {
   overflow-wrap: anywhere;
 }
 
-/* The whole row opens the execution. */
-.runs tbody tr {
+/* The link fills its cell. Safari before 27 cannot keep it inside a row: it would cover the top of the page. */
+.runs tbody th {
   position: relative;
 }
 
@@ -721,6 +721,15 @@ a {
   tbody td.number {
     padding: 0;
     border: 0;
+  }
+
+  /* A finger hits a row more easily than the name of a job. As a grid, the row can hold the link in Safari too. */
+  .runs tbody tr {
+    position: relative;
+  }
+
+  .runs tbody th {
+    position: static;
   }
 
   .runs td:nth-child(4) {
