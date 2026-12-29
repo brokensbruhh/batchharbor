@@ -50,9 +50,19 @@ public class SecretMasker {
 	private static final Pattern JWT = Pattern
 		.compile("(?<![\\w-])eyJ[\\w-]{5,}\\.[\\w-]*\\.[\\w-]*(?:\\.[\\w-]*){0,2}");
 
+	private static final String WORD = "[^\\s,;\"'\\]}]++";
+
+	/** For example, response="6629", and in JSON response=\"6629\". */
+	private static final String FIELD = "[\\w.-]{1,40}=(?:\\\\{0,3}\"(?=[^\\s,;\\]})])[^\"\r\n]*+\"?+|[^\\s,\"'\\]}]*+)";
+
+	/**
+	 * A scheme, and after it a word or, as in Digest, a list of fields. A scheme that is not well
+	 * known is hidden too, because it may be a key without any scheme.
+	 */
 	private static final Pattern AUTHORIZATION = Pattern
-		.compile("(?i)(authorization[\"']?\\s{0,5}[=:]\\s{0,5}[\\[\"']{0,2}(?:(?:bearer|basic|digest|negotiate)\\s+)?)"
-				+ "[^\\s,;\"'\\]}]+");
+		.compile("(?i)(authorization[\"']?\\s{0,5}[=:]\\h{0,5}[\\[\"']{0,2})"
+				+ "(?:((?:bearer|basic|digest|negotiate)\\h{1,5})|" + WORD + "\\h{1,5})?"
+				+ "(?:(?=[\\w.-]{1,40}=[\\w\"\\\\])" + FIELD + "(?:\\h{0,5},\\h{0,5}" + FIELD + ")*+|" + WORD + ")");
 
 	private static final Pattern COOKIE = Pattern
 		.compile("(?i)(cookies?[\"']?\\s{0,5}[=:]\\s{0,5})(?:\"[^\"]*\"|'[^']*'|[^\\s;,]++(?:;\\s{0,5}[^\\s;,]++)*+)");
@@ -98,7 +108,7 @@ public class SecretMasker {
 		result = replaceSecondPart(QUERY, result);
 		result = JWT.matcher(result).replaceAll(MASK);
 		result = replaceSecondPart(BEARER, result);
-		result = replaceSecondPart(AUTHORIZATION, result);
+		result = AUTHORIZATION.matcher(result).replaceAll("$1$2" + Matcher.quoteReplacement(MASK));
 		result = replaceSecondPart(COOKIE, result);
 		return replaceSecondPart(this.assignment, result);
 	}

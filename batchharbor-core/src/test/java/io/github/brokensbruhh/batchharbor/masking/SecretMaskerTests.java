@@ -40,7 +40,7 @@ class SecretMaskerTests {
 			iban=KZ123                                   | iban=******
 			rejected eyJhbGciOi.eyJzdWIi.c2ln, retry      | rejected ******, retry
 			unsigned eyJhbGciOi.eyJzdWIi. was sent       | unsigned ****** was sent
-			Authorization: abc123 rejected               | Authorization: ****** rejected
+			Authorization: abc123, retry                 | Authorization: ******, retry
 			{"Authorization":"Digest abc", "id": 5}      | {"Authorization":"Digest ******", "id": 5}
 			headers {Authorization=[Basic YWJj]}         | headers {Authorization=[Basic ******]}
 			Cookie: SESSION=abc; theme=dark              | Cookie: ******
@@ -54,6 +54,29 @@ class SecretMaskerTests {
 			""")
 	void hidesSecretsInText(String text, String expected) {
 		assertThat(this.masker.maskText(text, List.of())).isEqualTo(expected);
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+			Authorization: Token sk_live_1 rejected                    | Authorization: ****** rejected
+			{"authorization": "ApiKey YWJj=", "id": 5}                 | {"authorization": "******", "id": 5}
+			[Authorization:"ApiKey YWJj=", Accept:"*/*"]               | [Authorization:"******", Accept:"*/*"]
+			curl -H 'Proxy-Authorization: Custom abc' http://a         | curl -H 'Proxy-Authorization: ******' http://a
+			{Authorization=AWS4-HMAC-SHA256 Credential=A/b, SignedHeaders=host;date, Signature=0af1} 403 | {Authorization=******} 403
+			Authorization: Digest username="ann", realm="a, b", response="6629" -> 401 | Authorization: Digest ****** -> 401
+			[Authorization:"Digest username="ann", response="6629"", Accept:"*/*"] | [Authorization:"Digest ******", Accept:"*/*"]
+			{"Authorization":"OAuth oauth_token=\\"a\\", oauth_signature=\\"b=\\"", "id": 5} | {"Authorization":"******", "id": 5}
+			Authorization: Digest username="ann", response="66         | Authorization: Digest ******
+			Payment{authorization=834512, amount=10, status=DECLINED}  | Payment{authorization=******, amount=10, status=DECLINED}
+			""")
+	void hidesTheWholeAuthorizationHeader(String text, String expected) {
+		assertThat(this.masker.maskText(text, List.of())).isEqualTo(expected);
+	}
+
+	@Test
+	void hidesOnlyTheLineOfTheHeader() {
+		assertThat(this.masker.maskText("Authorization: abc\nAccept: json\nAuthorization:\nHost: a", List.of()))
+			.isEqualTo("Authorization: ******\nAccept: json\nAuthorization:\nHost: a");
 	}
 
 	/** Jobs often read a file by a link that works for a few hours. */
@@ -74,7 +97,7 @@ class SecretMaskerTests {
 	@ValueSource(strings = { "duplicate key: 5", "Payment 31200 has no IBAN", "http://host:8080/a@b", "http://host:8080?to=a@b",
 			"jdbc:postgresql://a:5432,b:5432/x?user=me@corp", "class com.acme.eyJob.Step.run",
 			"Duplicate entry 'x' for key 'PRIMARY'", "token expired", "Row 5: key=7", "jdbc:oracle:thin:@//db:1521/x?user=a@b",
-			"https://example.com/a?signed=1&author=b" })
+			"https://example.com/a?signed=1&author=b", "401: Authorization header is missing" })
 	void keepsUsefulText(String text) {
 		assertThat(this.masker.maskText(text, List.of())).isEqualTo(text);
 	}
@@ -92,7 +115,7 @@ class SecretMaskerTests {
 	void longTextsDoNotSlowItDown() {
 		for (String part : List.of("password", "://", "a", "token = ", "://a:", "\"", "bearer ", "eyJ", "eyJaaaaa.",
 				"authorization: ", "cookie=a; ", ";", "://a:b/", "://a:b@", "jdbc:oracle:a:b/c@", "&a-key", "?key=",
-				"password=\"\\", "\\\"")) {
+				"password=\"\\", "\\\"", "authorization: a b=\"c\", ", "authorization: a b=\"", "authorization:a")) {
 			assertTimeoutPreemptively(Duration.ofSeconds(2),
 					() -> assertThatNoException().isThrownBy(() -> this.masker.maskText(part.repeat(2500), List.of())));
 		}
