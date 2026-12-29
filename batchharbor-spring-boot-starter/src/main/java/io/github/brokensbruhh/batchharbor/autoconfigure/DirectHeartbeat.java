@@ -79,7 +79,10 @@ final class DirectHeartbeat implements NodeHeartbeat.Fallback {
 		config.setCredentials(pool.getCredentials());
 		config.setPoolName("batchharbor-heartbeat");
 		config.setMaximumPoolSize(1);
-		config.setMinimumIdle(0);
+		// With 0 the first connection is only a check: HikariCP closes it and opens another one.
+		config.setMinimumIdle(1);
+		// Means nothing here, but HikariCP may warn about it at every heartbeat.
+		config.setIdleTimeout(0);
 		config.setInitializationFailTimeout(1);
 		config.setLeakDetectionThreshold(0);
 		config.setRegisterMbeans(false);

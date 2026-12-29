@@ -139,6 +139,28 @@ class DirectHeartbeatTests {
 		})).isEqualTo(NodeLiveness.ALIVE);
 	}
 
+	/** A far database may need more time to open a connection than the pool waits for one. */
+	@Test
+	void opensOneConnectionEvenIfItTakesLong() throws Exception {
+		useUrl();
+		this.admin.execute("CREATE TABLE batch.opened (id SERIAL)");
+		this.pool.setConnectionInitSql("INSERT INTO batch.opened DEFAULT VALUES; SELECT pg_sleep(0.5)");
+		assertThat(beatWhileThePoolIsBusy((it) -> it)).isEqualTo(NodeLiveness.ALIVE);
+		assertThat(this.admin.queryForObject("SELECT COUNT(*) FROM batch.opened", Integer.class))
+			.as("the busy connection and one more")
+			.isEqualTo(2);
+	}
+
+	@Test
+	void doesNotWarnAboutTheIdleTimeoutOfThePool(CapturedOutput output) throws Exception {
+		useUrl();
+		this.pool.setIdleTimeout(MINUTE.toMillis());
+		this.pool.setMaxLifetime(MINUTE.toMillis());
+		assertThat(beatWhileThePoolIsBusy((it) -> it)).isEqualTo(NodeLiveness.ALIVE);
+		assertThat(output).contains("batchharbor-heartbeat - Start")
+			.doesNotContain("batchharbor-heartbeat - idleTimeout");
+	}
+
 	@Test
 	void doesNotAddItselfToTheMetricsOfThePool() throws Exception {
 		useUrl();
