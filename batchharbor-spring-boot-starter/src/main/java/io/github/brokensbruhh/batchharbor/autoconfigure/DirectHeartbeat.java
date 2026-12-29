@@ -7,6 +7,7 @@ import javax.sql.DataSource;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariConfigMXBean;
 import com.zaxxer.hikari.HikariDataSource;
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
@@ -28,9 +29,12 @@ final class DirectHeartbeat implements NodeHeartbeat.Fallback {
 
 	private final DatabaseDialect dialect;
 
-	DirectHeartbeat(DataSource dataSource, DatabaseDialect dialect) {
+	private final BatchHarborTables tables;
+
+	DirectHeartbeat(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables) {
 		this.dataSource = dataSource;
 		this.dialect = dialect;
+		this.tables = tables;
 	}
 
 	@Override
@@ -40,7 +44,7 @@ final class DirectHeartbeat implements NodeHeartbeat.Fallback {
 			return false;
 		}
 		try (HikariDataSource direct = new HikariDataSource(singleConnection(pool))) {
-			new NodeRepository(direct, this.dialect).heartbeat(nodeId, hostName);
+			new NodeRepository(direct, this.dialect, this.tables).heartbeat(nodeId, hostName);
 		}
 		return true;
 	}

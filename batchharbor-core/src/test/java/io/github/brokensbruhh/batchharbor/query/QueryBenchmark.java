@@ -16,6 +16,7 @@ import java.util.Set;
 import javax.sql.DataSource;
 
 import com.mysql.cj.jdbc.MysqlDataSource;
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
@@ -112,7 +113,8 @@ class QueryBenchmark {
 
 	private Map<String, Long> measure(DataSource dataSource) {
 		ExecutionQueryRepository queries = new ExecutionQueryRepository(dataSource, DatabaseDialect.detect(dataSource),
-				new BatchTables("BATCH_"), ZoneOffset.UTC, Duration.ofSeconds(60), Clock.systemUTC());
+				new BatchTables("BATCH_"), BatchHarborTables.nextTo("BATCH_"), ZoneOffset.UTC, Duration.ofSeconds(60),
+				Clock.systemUTC());
 		Instant dayAgo = Instant.now().minus(1, ChronoUnit.DAYS);
 		Map<String, Long> result = new LinkedHashMap<>();
 		result.put("first page", median(() -> queries.findExecutions(ExecutionFilter.all(), null, 50)));

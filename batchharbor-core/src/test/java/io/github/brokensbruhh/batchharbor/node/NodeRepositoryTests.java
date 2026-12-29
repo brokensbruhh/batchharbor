@@ -49,7 +49,8 @@ class NodeRepositoryTests {
 				new ResourceDatabasePopulator(new ClassPathResource(DatabaseDialect.POSTGRESQL.schemaLocation())),
 				dataSource);
 		this.jdbc = new JdbcTemplate(dataSource);
-		this.repository = new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL);
+		this.repository = new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL,
+				BatchHarborTables.nextTo("BATCH_"));
 	}
 
 	@AfterAll
@@ -126,7 +127,8 @@ class NodeRepositoryTests {
 		DataSource latin = this.postgres.getDatabase("postgres", "latin");
 		DatabasePopulatorUtils.execute(
 				new ResourceDatabasePopulator(new ClassPathResource(DatabaseDialect.POSTGRESQL.schemaLocation())), latin);
-		NodeRepository nodes = new NodeRepository(latin, DatabaseDialect.POSTGRESQL);
+		NodeRepository nodes = new NodeRepository(latin, DatabaseDialect.POSTGRESQL,
+				BatchHarborTables.nextTo("BATCH_"));
 
 		runAndFail(nodes, 1L, "\u0444\u0430\u0439\u043b \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d");
 		runAndFail(nodes, 2L, "file not found");

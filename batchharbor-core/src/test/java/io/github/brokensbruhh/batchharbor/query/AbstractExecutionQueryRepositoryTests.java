@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 
 import io.github.brokensbruhh.batchharbor.cleanup.NodeCleanup;
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +41,9 @@ import static org.assertj.core.api.Assertions.within;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class AbstractExecutionQueryRepositoryTests {
 
-	private static final String PREFIX = "ACME_BATCH_";
+	private static final String PREFIX = "ACME.BATCH_";
+
+	private static final BatchHarborTables OWN_TABLES = BatchHarborTables.nextTo(PREFIX);
 
 	/** UTC-9 or UTC-10, unlikely to be the zone of the machine that runs the tests. */
 	private static final ZoneId ZONE = ZoneId.of("America/Adak");
@@ -60,7 +63,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		this.batch = new BatchFixture(dataSource(), PREFIX);
 		this.batch.createSchema();
 		this.queries = new ExecutionQueryRepository(dataSource(), DatabaseDialect.detect(dataSource()),
-				new BatchTables(PREFIX), ZONE, Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
+				new BatchTables(PREFIX), OWN_TABLES, ZONE, Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	@BeforeEach
@@ -216,7 +219,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		this.batch.node(lost, 5, true);
 		long recovered = this.batch.execution(this.batch.instance("job"), "FAILED", now.minusHours(2), now);
 		this.batch.node(recovered, 5, true);
-		new JdbcTemplate(dataSource()).update("UPDATE BATCHHARBOR_EXECUTION_NODE SET FINISHED_AT = FINISHED_AT "
+		new JdbcTemplate(dataSource()).update("UPDATE ACME.BATCHHARBOR_EXECUTION_NODE SET FINISHED_AT = FINISHED_AT "
 				+ "- INTERVAL '3600' SECOND");
 
 		assertThat(this.queries.countStuck()).isEqualTo(1);
@@ -408,14 +411,14 @@ abstract class AbstractExecutionQueryRepositoryTests {
 
 		jdbc.update("UPDATE " + PREFIX + "JOB_EXECUTION SET STATUS = 'COMPLETED', END_TIME = ? WHERE JOB_EXECUTION_ID = ?",
 				START.plusMinutes(4), export1);
-		jdbc.update("UPDATE BATCHHARBOR_NODE SET HEARTBEAT_AT = TIMESTAMP '2020-01-01 00:00:00' WHERE NODE_ID = ?",
+		jdbc.update("UPDATE ACME.BATCHHARBOR_NODE SET HEARTBEAT_AT = TIMESTAMP '2020-01-01 00:00:00' WHERE NODE_ID = ?",
 				"node-" + import2);
 		Dashboard transitioned = reader.read(since);
 		assertThat(transitioned.jobs().get(1).state()).isEqualTo(ExecutionState.COMPLETED);
 		assertThat(transitioned.jobs().get(2).state()).isEqualTo(ExecutionState.STUCK);
 		assertThat(transitioned.stuck()).extracting(ExecutionSummary::id).containsExactly(import2);
 
-		jdbc.update("DELETE FROM BATCHHARBOR_EXECUTION_NODE WHERE JOB_EXECUTION_ID IN (?, ?)", import2, export1);
+		jdbc.update("DELETE FROM ACME.BATCHHARBOR_EXECUTION_NODE WHERE JOB_EXECUTION_ID IN (?, ?)", import2, export1);
 		jdbc.update("DELETE FROM " + PREFIX + "JOB_EXECUTION WHERE JOB_EXECUTION_ID IN (?, ?)", import2, export1);
 		Dashboard afterDelete = reader.read(since);
 		assertThat(afterDelete.jobs()).extracting(ExecutionSummary::id).containsExactly(cleanup1, import1);
@@ -441,7 +444,8 @@ abstract class AbstractExecutionQueryRepositoryTests {
 			}
 		};
 		ExecutionQueryRepository repo = new ExecutionQueryRepository(dataSource(),
-				DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), ZONE, Duration.ofSeconds(60), clock);
+				DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), OWN_TABLES, ZONE,
+				Duration.ofSeconds(60), clock);
 		ExecutionQueryRepository.DashboardReader reader = repo.dashboardReader();
 		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
 		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
@@ -532,10 +536,10 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		this.batch.step(id, "send:p1", "STARTED", START, null);
 		this.batch.step(id, "send:p2", "FAILED", START, START);
 		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
-		jdbc.update("UPDATE ACME_BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'load'", START);
-		jdbc.update("UPDATE ACME_BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'send:p1'",
+		jdbc.update("UPDATE ACME.BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'load'", START);
+		jdbc.update("UPDATE ACME.BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'send:p1'",
 				START.plusMinutes(1));
-		jdbc.update("UPDATE ACME_BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'send:p2'",
+		jdbc.update("UPDATE ACME.BATCH_STEP_EXECUTION SET LAST_UPDATED = ? WHERE STEP_NAME = 'send:p2'",
 				START.plusMinutes(2));
 
 		assertThat(this.queries.findLastStepUpdate(id)).hasValue(START.plusMinutes(1).atZone(ZONE).toInstant());
@@ -556,22 +560,22 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		long locked = 1_000_003;
 		this.batch.node(locked, old, true);
 		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
-		jdbc.update("INSERT INTO BATCHHARBOR_AUDIT (ACTION_KEY, JOB_EXECUTION_ID, ACTIVE_EXECUTION_ID, ACTION_TYPE, STATUS, "
+		jdbc.update("INSERT INTO ACME.BATCHHARBOR_AUDIT (ACTION_KEY, JOB_EXECUTION_ID, ACTIVE_EXECUTION_ID, ACTION_TYPE, STATUS, "
 				+ "USER_NAME, NODE_ID, REQUESTED_AT) VALUES ('k', 1, 1, 'STOP', 'IN_PROGRESS', 'u', ?, CURRENT_TIMESTAMP)",
 				"node-" + locked);
 
 		try {
 			new NodeCleanup(dataSource(), DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX),
-					Duration.ofDays(30))
+					OWN_TABLES, Duration.ofDays(30))
 				.clean();
 		}
 		finally {
-			jdbc.update("DELETE FROM BATCHHARBOR_AUDIT");
+			jdbc.update("DELETE FROM ACME.BATCHHARBOR_AUDIT");
 		}
 
-		assertThat(jdbc.queryForList("SELECT JOB_EXECUTION_ID FROM BATCHHARBOR_EXECUTION_NODE", Long.class))
+		assertThat(jdbc.queryForList("SELECT JOB_EXECUTION_ID FROM ACME.BATCHHARBOR_EXECUTION_NODE", Long.class))
 			.containsExactlyInAnyOrder(kept, stuck, deletedRecently);
-		assertThat(jdbc.queryForList("SELECT NODE_ID FROM BATCHHARBOR_NODE", String.class))
+		assertThat(jdbc.queryForList("SELECT NODE_ID FROM ACME.BATCHHARBOR_NODE", String.class))
 			.containsExactlyInAnyOrder("node-" + kept, "node-" + stuck, "node-" + deletedRecently, "node-" + locked);
 		assertThat(this.queries.findExecution(stuck).orElseThrow().summary().state()).isEqualTo(ExecutionState.STUCK);
 	}
@@ -583,14 +587,14 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		for (long id = 1; id <= 2500; id++) {
 			rows.add(new Object[] { 2_000_000 + id, "gone" });
 		}
-		jdbc.batchUpdate("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID, FINISHED_AT) "
+		jdbc.batchUpdate("INSERT INTO ACME.BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID, FINISHED_AT) "
 				+ "VALUES (?, ?, TIMESTAMP '2020-01-01 00:00:00')", rows);
 
 		new NodeCleanup(dataSource(), DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX),
-				Duration.ofDays(30))
+				OWN_TABLES, Duration.ofDays(30))
 			.clean();
 
-		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM BATCHHARBOR_EXECUTION_NODE", Integer.class)).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ACME.BATCHHARBOR_EXECUTION_NODE", Integer.class)).isZero();
 	}
 
 	/** The search and the deletion are two transactions, and a sleeping laptop may wake up between them. */
@@ -598,25 +602,25 @@ abstract class AbstractExecutionQueryRepositoryTests {
 	void cleanupKeepsANodeThatGetsAJobAtTheLastMoment() {
 		this.batch.node(1_000_001, 31 * 24 * 3600, true);
 		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
-		jdbc.update("DELETE FROM BATCHHARBOR_EXECUTION_NODE");
+		jdbc.update("DELETE FROM ACME.BATCHHARBOR_EXECUTION_NODE");
 		AtomicInteger connections = new AtomicInteger();
 		DataSource late = new DelegatingDataSource(dataSource()) {
 			@Override
 			public Connection getConnection() throws SQLException {
 				// Two searches come before the first deletion.
 				if (connections.incrementAndGet() == 3) {
-					jdbc.update("INSERT INTO BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID) "
+					jdbc.update("INSERT INTO ACME.BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID) "
 							+ "VALUES (1, 'node-1000001')");
 				}
 				return super.getConnection();
 			}
 		};
 
-		new NodeCleanup(late, DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), Duration.ofDays(30))
+		new NodeCleanup(late, DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), OWN_TABLES, Duration.ofDays(30))
 			.clean();
 
 		assertThat(connections).as("the node was found and a deletion was tried").hasValue(3);
-		assertThat(jdbc.queryForList("SELECT NODE_ID FROM BATCHHARBOR_NODE", String.class))
+		assertThat(jdbc.queryForList("SELECT NODE_ID FROM ACME.BATCHHARBOR_NODE", String.class))
 			.containsExactly("node-1000001");
 	}
 

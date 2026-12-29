@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 
 import javax.sql.DataSource;
 
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import org.jspecify.annotations.Nullable;
 
@@ -51,6 +52,8 @@ public class ExecutionQueryRepository {
 
 	private final BatchTables tables;
 
+	private final BatchHarborTables ownTables;
+
 	private final ZoneId batchTimeZone;
 
 	private final Duration staleAfter;
@@ -70,7 +73,7 @@ public class ExecutionQueryRepository {
 	 * time without a zone
 	 */
 	public ExecutionQueryRepository(DataSource dataSource, DatabaseDialect dialect, BatchTables tables,
-			ZoneId batchTimeZone, Duration staleAfter, Clock clock) {
+			BatchHarborTables ownTables, ZoneId batchTimeZone, Duration staleAfter, Clock clock) {
 		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
 		jdbcTemplate.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
 		this.jdbc = JdbcClient.create(jdbcTemplate);
@@ -79,6 +82,7 @@ public class ExecutionQueryRepository {
 		this.snapshot.setReadOnly(true);
 		this.snapshot.setTimeout(QUERY_TIMEOUT_SECONDS);
 		this.tables = tables;
+		this.ownTables = ownTables;
 		this.batchTimeZone = batchTimeZone;
 		this.staleAfter = staleAfter;
 		this.clock = clock;
@@ -101,9 +105,9 @@ public class ExecutionQueryRepository {
 	}
 
 	private String fromExecutions() {
-		return " FROM " + this.tables.jobExecution() + " e "
-				+ "LEFT JOIN BATCHHARBOR_EXECUTION_NODE x ON x.JOB_EXECUTION_ID = e.JOB_EXECUTION_ID "
-				+ "LEFT JOIN BATCHHARBOR_NODE n ON n.NODE_ID = x.NODE_ID";
+		return " FROM " + this.tables.jobExecution() + " e LEFT JOIN " + this.ownTables.executionNode()
+				+ " x ON x.JOB_EXECUTION_ID = e.JOB_EXECUTION_ID LEFT JOIN " + this.ownTables.node()
+				+ " n ON n.NODE_ID = x.NODE_ID";
 	}
 
 	/**

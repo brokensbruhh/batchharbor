@@ -25,4 +25,3 @@ Executions get stuck in `STARTED` not only on hard crashes, but also on routine 
 - Jobs stopped during deployment do not auto-resume; an operator or scheduler restarts them.
 - A job launched at the exact instant the last active job finishes stopping can miss the shutdown loop.
 - `BATCHHARBOR_AUDIT` is never pruned automatically.
-- Multiple apps sharing one database with different Spring Batch table prefixes are not supported because execution IDs can collide.

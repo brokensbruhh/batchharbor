@@ -74,6 +74,8 @@ batchharbor:
 
 Для Flyway и Liquibase есть готовые скрипты: [PostgreSQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-postgresql.sql) и [MySQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-mysql.sql). Если история запусков большая, добавьте индексы из [docs/sql](docs/sql).
 
+Несколько приложений могут работать с одной базой, если у каждого свой `spring.batch.jdbc.table-prefix`. BatchHarbor хранит свои таблицы рядом: для `ORDERS_BATCH_` это `ORDERS_BATCHHARBOR_NODE` и так далее. Если создаёте их скриптом, впишите туда свой префикс. Только в именах индексов (`BATCHHARBOR_IX_...`) не указывайте схему: база такого не принимает.
+
 Стартер нужен и на воркерах без веб-сервера. Иначе консоль не узнает, живы ли они.
 
 Spring Batch 6 может хранить джобы в памяти: так бывает, если в приложении есть `@EnableBatchProcessing` без `@EnableJdbcJobRepository`. Тогда показывать нечего, консоль не включится и напишет об этом в лог.
