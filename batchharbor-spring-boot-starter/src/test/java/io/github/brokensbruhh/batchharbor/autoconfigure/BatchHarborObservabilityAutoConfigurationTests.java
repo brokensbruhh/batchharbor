@@ -171,7 +171,7 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		given(queries.countStuck()).willThrow(new IllegalStateException("db down"));
 
 		SimpleMeterRegistry registry = new SimpleMeterRegistry();
-		BatchHarborMetrics metrics = new BatchHarborMetrics(queries, nodes, null, Duration.ofSeconds(60));
+		BatchHarborMetrics metrics = new BatchHarborMetrics(queries, nodes, null, mock(NodeHeartbeat.class));
 		metrics.bindTo(registry);
 
 		assertThat(registry.find("batchharbor.executions.stuck").gauge().value()).isNaN();
@@ -186,12 +186,14 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
 		given(heartbeat.nodeId()).willReturn("node-1");
 		given(heartbeat.isRunning()).willReturn(true);
+		given(heartbeat.staleAfter()).willReturn(Duration.ofSeconds(60));
+		given(heartbeat.allowedSilence()).willReturn(Duration.ofSeconds(90));
 		given(heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(10));
-		given(nodes.countLiveNodes(Duration.ofSeconds(60))).willReturn(2L);
+		given(nodes.countLiveNodes(Duration.ofSeconds(90))).willReturn(2L);
 		given(queries.countStuck()).willReturn(3L);
 
 		BatchHarborHealthIndicator indicator = new BatchHarborHealthIndicator(heartbeat, nodes, queries,
-				Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
+				Clock.fixed(NOW, ZoneOffset.UTC));
 		Health health = indicator.health();
 
 		assertThat(health.getStatus()).isEqualTo(Status.UP);
@@ -208,20 +210,22 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
 		given(heartbeat.nodeId()).willReturn("node-1");
 		given(heartbeat.isRunning()).willReturn(true);
+		given(heartbeat.staleAfter()).willReturn(Duration.ofSeconds(60));
+		given(heartbeat.allowedSilence()).willReturn(Duration.ofSeconds(90));
 		given(heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(120));
 		given(heartbeat.lastError()).willReturn("connection timeout");
-		given(nodes.countLiveNodes(Duration.ofSeconds(60))).willReturn(1L);
+		given(nodes.countLiveNodes(Duration.ofSeconds(90))).willReturn(1L);
 		given(queries.countStuck()).willReturn(0L);
 
 		BatchHarborHealthIndicator indicator = new BatchHarborHealthIndicator(heartbeat, nodes, queries,
-				Duration.ofSeconds(60), Clock.fixed(NOW, ZoneOffset.UTC));
+				Clock.fixed(NOW, ZoneOffset.UTC));
 		Health stale = indicator.health();
 		assertThat(stale.getStatus()).isEqualTo(Status.DOWN);
 		assertThat(stale.getDetails()).containsEntry("error", "Heartbeat is stale")
 			.containsEntry("heartbeatError", "connection timeout");
 
 		given(heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(5));
-		given(nodes.countLiveNodes(Duration.ofSeconds(60))).willThrow(new IllegalStateException("db down"));
+		given(nodes.countLiveNodes(Duration.ofSeconds(90))).willThrow(new IllegalStateException("db down"));
 		Health dbDown = indicator.health();
 		assertThat(dbDown.getStatus()).isEqualTo(Status.DOWN);
 		assertThat(dbDown.getDetails()).containsKey("error")

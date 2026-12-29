@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 
@@ -44,6 +45,8 @@ class DirectHeartbeatTests {
 	private static final BatchHarborTables TABLES = BatchHarborTables.nextTo("BATCH_");
 
 	private static final Duration MINUTE = Duration.ofMinutes(1);
+
+	private static final Duration SECOND = Duration.ofSeconds(1);
 
 	private EmbeddedPostgres postgres;
 
@@ -89,8 +92,8 @@ class DirectHeartbeatTests {
 
 	private NodeLiveness beatWhileThePoolIsBusy(UnaryOperator<DataSource> wrapper) throws SQLException {
 		DataSource dataSource = wrapper.apply(this.pool);
-		NodeHeartbeat heartbeat = new NodeHeartbeat(new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL, TABLES), MINUTE,
-				new DirectHeartbeat(dataSource, DatabaseDialect.POSTGRESQL, TABLES));
+		NodeHeartbeat heartbeat = new NodeHeartbeat(new NodeRepository(dataSource, DatabaseDialect.POSTGRESQL, TABLES),
+				MINUTE, MINUTE.multipliedBy(2), new DirectHeartbeat(dataSource, DatabaseDialect.POSTGRESQL, TABLES, SECOND));
 		try (Connection busy = this.pool.getConnection()) {
 			assertThat(busy.isClosed()).isFalse();
 			heartbeat.start();
@@ -147,17 +150,16 @@ class DirectHeartbeatTests {
 
 	@Test
 	void doesNothingWithoutHikari() {
-		assertThat(new DirectHeartbeat(this.postgres.getPostgresDatabase(), DatabaseDialect.POSTGRESQL, TABLES).heartbeat("node",
-				"host"))
-			.isFalse();
-		assertThat(new DirectHeartbeat(mock(DataSource.class), DatabaseDialect.POSTGRESQL, TABLES).heartbeat("node", "host"))
-			.isFalse();
+		for (DataSource other : List.of(this.postgres.getPostgresDatabase(), mock(DataSource.class))) {
+			assertThat(new DirectHeartbeat(other, DatabaseDialect.POSTGRESQL, TABLES, SECOND).heartbeat("node", "host"))
+				.isFalse();
+		}
 	}
 
 	@Test
 	void warnsWhenThePoolWaitsTooLong(CapturedOutput output) {
 		useUrl();
-		DirectHeartbeat fallback = new DirectHeartbeat(this.pool, DatabaseDialect.POSTGRESQL, TABLES);
+		DirectHeartbeat fallback = new DirectHeartbeat(this.pool, DatabaseDialect.POSTGRESQL, TABLES, SECOND);
 		this.pool.setConnectionTimeout(30_000);
 
 		fallback.checkTimeouts(Duration.ofSeconds(10), Duration.ofSeconds(60));

@@ -14,7 +14,9 @@ import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.context.SmartLifecycle;
-import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.transaction.TransactionException;
 
 /**
  * Tells other nodes that this JVM is alive. Starts before anything else in the context and
@@ -32,24 +34,32 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	private final Duration interval;
 
+	private final Duration staleAfter;
+
 	private final @Nullable Fallback fallback;
 
 	private volatile @Nullable ScheduledExecutorService scheduler;
+
+	private final Outages outages;
 
 	private volatile @Nullable Instant lastBeatAt;
 
 	private volatile @Nullable String lastError;
 
-	public NodeHeartbeat(NodeRepository repository, Duration interval) {
-		this(repository, interval, null);
+	public NodeHeartbeat(NodeRepository repository, Duration interval, Duration staleAfter) {
+		this(repository, interval, staleAfter, null);
 	}
 
 	/**
-	 * @param fallback used when the repository cannot get a connection
+	 * @param staleAfter silence after which a node is considered dead
+	 * @param fallback used when the repository gets no connection or a broken one
 	 */
-	public NodeHeartbeat(NodeRepository repository, Duration interval, @Nullable Fallback fallback) {
+	public NodeHeartbeat(NodeRepository repository, Duration interval, Duration staleAfter,
+			@Nullable Fallback fallback) {
 		this.repository = repository;
 		this.interval = interval;
+		this.staleAfter = staleAfter;
+		this.outages = new Outages(staleAfter);
 		this.fallback = fallback;
 	}
 
@@ -63,6 +73,18 @@ public class NodeHeartbeat implements SmartLifecycle {
 
 	public @Nullable String lastError() {
 		return this.lastError;
+	}
+
+	public Duration staleAfter() {
+		return this.staleAfter;
+	}
+
+	/**
+	 * How long a node may be silent now before it is considered dead: {@code staleAfter} plus the
+	 * time when the database did not let even this node write.
+	 */
+	public Duration allowedSilence() {
+		return this.outages.allowedSilence(System.nanoTime());
 	}
 
 	@Override
@@ -81,14 +103,20 @@ public class NodeHeartbeat implements SmartLifecycle {
 	}
 
 	private void beat() {
+		long start = System.nanoTime();
 		try {
 			send();
+			this.outages.ended(System.nanoTime());
 			this.lastBeatAt = Instant.now();
 			this.lastError = null;
 		}
 		catch (Throwable ex) {
 			String message = ex.getMessage();
 			this.lastError = (message != null && !message.isBlank()) ? message : ex.getClass().getSimpleName();
+			// If it has never worked, the user of the database probably has no right to write.
+			if (this.lastBeatAt != null) {
+				this.outages.failed(start);
+			}
 			// Any uncaught throwable, including an Error, cancels the scheduled task.
 			logger.warn("BatchHarbor heartbeat failed: " + this.lastError);
 		}
@@ -98,13 +126,13 @@ public class NodeHeartbeat implements SmartLifecycle {
 		try {
 			this.repository.heartbeat(this.nodeId, this.hostName);
 		}
-		catch (CannotCreateTransactionException ex) {
-			// stop() interrupts a thread that waits for a connection.
+		catch (TransactionException | DataAccessResourceFailureException | RecoverableDataAccessException ex) {
+			// There is no connection, or it broke. stop() interrupts a thread that waits for one.
 			if (this.fallback == null || Thread.currentThread().isInterrupted()
 					|| !this.fallback.heartbeat(this.nodeId, this.hostName)) {
 				throw ex;
 			}
-			logger.warn("BatchHarbor got no connection from the pool and sent the heartbeat over a direct one: "
+			logger.warn("BatchHarbor could not use the connection pool and sent the heartbeat over a direct connection: "
 					+ ex.getMostSpecificCause().getMessage());
 		}
 	}

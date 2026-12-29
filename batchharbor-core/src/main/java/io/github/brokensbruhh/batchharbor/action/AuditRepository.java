@@ -14,11 +14,14 @@ import javax.sql.DataSource;
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import io.github.brokensbruhh.batchharbor.query.Page;
 import org.jspecify.annotations.Nullable;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -44,7 +47,9 @@ public class AuditRepository {
 
 	public AuditRepository(DataSource dataSource, DatabaseDialect dialect, BatchHarborTables tables,
 			SecretMasker masker) {
-		this.jdbc = JdbcClient.create(dataSource);
+		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+		jdbcTemplate.setQueryTimeout((int) ExecutionQueryRepository.QUERY_TIMEOUT.toSeconds());
+		this.jdbc = JdbcClient.create(jdbcTemplate);
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		this.utcNow = dialect.utcNow();
 		this.table = tables.audit();
@@ -55,10 +60,12 @@ public class AuditRepository {
 
 	/**
 	 * Records the action and locks the execution.
+	 * @param id gets the id of the record. If it is there after an error, the connection broke during
+	 * the commit, and the execution may be locked
 	 * @throws org.springframework.dao.DuplicateKeyException if the key is already used or the
 	 * execution is locked by another action
 	 */
-	void begin(ActionRequest request, String nodeId, @Nullable String warning) {
+	void begin(ActionRequest request, String nodeId, @Nullable String warning, KeyHolder id) {
 		String reason = this.masker.maskText(request.reason(), List.of());
 		this.transaction.executeWithoutResult((status) -> this.jdbc
 			.sql("INSERT INTO " + this.table + " (ACTION_KEY, JOB_EXECUTION_ID, ACTIVE_EXECUTION_ID, ACTION_TYPE, STATUS, "
@@ -67,7 +74,7 @@ public class AuditRepository {
 			.params(Arrays.asList(request.key(), request.executionId(), request.executionId(), request.type().name(),
 					cut(request.user(), 255), nodeId, cut(reason, MAX_TEXT_LENGTH),
 					cut(warning, MAX_TEXT_LENGTH)))
-			.update());
+			.update(id, "audit_id")); // The driver of PostgreSQL puts the name in quotes.
 	}
 
 	/** Records the result and unlocks the execution. Does nothing if that is already done. */
@@ -84,6 +91,14 @@ public class AuditRepository {
 		this.transaction.executeWithoutResult((status) -> this.jdbc
 			.sql("DELETE FROM " + this.table + " WHERE ACTION_KEY = ? AND STATUS = 'IN_PROGRESS'")
 			.param(key)
+			.update());
+	}
+
+	/** The same by id: another request with this key may already have its own record. */
+	void cancel(long id) {
+		this.transaction.executeWithoutResult((status) -> this.jdbc
+			.sql("DELETE FROM " + this.table + " WHERE AUDIT_ID = ? AND STATUS = 'IN_PROGRESS'")
+			.param(id)
 			.update());
 	}
 

@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeLiveness;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionDetails;
@@ -46,6 +47,8 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 
 /**
  * Executes operator actions validated by {@link ActionPolicy} and records them in the audit log.
@@ -73,6 +76,8 @@ public class ActionService implements DisposableBean {
 
 	private static final Duration START_TIMEOUT = Duration.ofSeconds(10);
 
+	private static final Duration PATIENCE = Duration.ofSeconds(2);
+
 	private static final Duration JOURNAL_RETRY = Duration.ofSeconds(2);
 
 	private final JobRepository jobRepository;
@@ -89,9 +94,7 @@ public class ActionService implements DisposableBean {
 
 	private final JobStarts jobStarts;
 
-	private final String nodeId;
-
-	private final Duration staleAfter;
+	private final NodeHeartbeat heartbeat;
 
 	private final int poolSize;
 
@@ -105,25 +108,23 @@ public class ActionService implements DisposableBean {
 	private volatile boolean shuttingDown;
 
 	/**
-	 * @param nodeId id of this node
 	 * @param poolSize how many restarted jobs may run here at the same time
 	 */
 	public ActionService(JobRepository jobRepository, JobOperator jobOperator, JobLookup jobs,
 			ExecutionQueryRepository queries, NodeRepository nodes, AuditRepository audit, JobStarts jobStarts,
-			String nodeId, Duration staleAfter, int poolSize) {
-		this(jobRepository, jobOperator, jobs, queries, nodes, audit, jobStarts, nodeId, staleAfter, poolSize,
+			NodeHeartbeat heartbeat, int poolSize) {
+		this(jobRepository, jobOperator, jobs, queries, nodes, audit, jobStarts, heartbeat, poolSize,
 				(type, outcome, duration) -> {
 				});
 	}
 
 	/**
-	 * @param nodeId id of this node
 	 * @param poolSize how many restarted jobs may run here at the same time
 	 * @param listener notified after each non-replayed action attempt
 	 */
 	public ActionService(JobRepository jobRepository, JobOperator jobOperator, JobLookup jobs,
 			ExecutionQueryRepository queries, NodeRepository nodes, AuditRepository audit, JobStarts jobStarts,
-			String nodeId, Duration staleAfter, int poolSize, ActionListener listener) {
+			NodeHeartbeat heartbeat, int poolSize, ActionListener listener) {
 		this.jobRepository = jobRepository;
 		this.jobOperator = jobOperator;
 		this.jobs = jobs;
@@ -131,8 +132,7 @@ public class ActionService implements DisposableBean {
 		this.nodes = nodes;
 		this.audit = audit;
 		this.jobStarts = jobStarts;
-		this.nodeId = nodeId;
-		this.staleAfter = staleAfter;
+		this.heartbeat = heartbeat;
 		this.poolSize = poolSize;
 		this.listener = listener;
 		// Without a queue: a restart that waits for hours would surprise the operator.
@@ -259,8 +259,9 @@ public class ActionService implements DisposableBean {
 	 */
 	private Optional<ActionRecord> lock(ActionRequest request, @Nullable String warning) {
 		for (int attempt = 1;; attempt++) {
+			KeyHolder id = new GeneratedKeyHolder();
 			try {
-				this.audit.begin(request, this.nodeId, warning);
+				this.audit.begin(request, this.heartbeat.nodeId(), warning, id);
 				return Optional.empty();
 			}
 			catch (DuplicateKeyException ex) {
@@ -273,6 +274,14 @@ public class ActionService implements DisposableBean {
 			catch (ConcurrencyFailureException ex) {
 				logger.debug("Concurrent action lock conflict, retrying", ex);
 			}
+			catch (RuntimeException ex) {
+				Number record = id.getKey();
+				if (record != null) {
+					// The lock may be saved, only the answer to the commit is lost.
+					write("action " + request.key() + " has not started", () -> this.audit.cancel(record.longValue()));
+				}
+				throw ex;
+			}
 			if (attempt == MAX_ATTEMPTS) {
 				throw tooManyConflicts();
 			}
@@ -281,7 +290,7 @@ public class ActionService implements DisposableBean {
 	}
 
 	private void releaseIfItsNodeIsDead(ActionRecord active) {
-		if (this.nodes.nodeLiveness(active.nodeId(), this.staleAfter) != NodeLiveness.DEAD) {
+		if (this.nodes.nodeLiveness(active.nodeId(), this.heartbeat.allowedSilence()) != NodeLiveness.DEAD) {
 			throw new ActionRejectedException(
 					"Another action is in progress: " + active.type() + " by " + active.user());
 		}
@@ -461,9 +470,10 @@ public class ActionService implements DisposableBean {
 			.stream()
 			.anyMatch((step) -> BatchStatus.FAILED.name().equals(step.status())
 					&& ExitStatus.EXECUTING.getExitCode().equals(step.exitCode()));
-		return new ActionPolicy.Facts(execution.status(), recovered, this.nodes.liveness(id, this.staleAfter),
-				this.nodes.isFinished(id), stepRunning, execution.attempts().get(0).id() == id, presence,
-				() -> interruptedTasklets(execution, job), () -> savedAfterDeath(execution.summary()));
+		return new ActionPolicy.Facts(execution.status(), recovered,
+				this.nodes.liveness(id, this.heartbeat.allowedSilence()), this.nodes.isFinished(id), stepRunning,
+				execution.attempts().get(0).id() == id, presence, () -> interruptedTasklets(execution, job),
+				() -> savedAfterDeath(execution.summary()));
 	}
 
 	/**
@@ -473,7 +483,7 @@ public class ActionService implements DisposableBean {
 	private boolean savedAfterDeath(ExecutionSummary execution) {
 		ExecutionSummary.Node node = execution.node();
 		return node != null && this.queries.findLastStepUpdate(execution.id())
-			.filter((it) -> it.isAfter(node.lastHeartbeatAt().plus(this.staleAfter.dividedBy(2))))
+			.filter((it) -> it.isAfter(node.lastHeartbeatAt().plus(this.heartbeat.staleAfter().dividedBy(2))))
 			.isPresent();
 	}
 
@@ -533,26 +543,29 @@ public class ActionService implements DisposableBean {
 				null);
 	}
 
-	/** Does not throw: until the result is recorded, nobody can do anything with the execution. */
 	private void finish(String key, ActionStatus status, @Nullable String message, @Nullable Long newExecutionId) {
-		Runnable update = () -> this.audit.finish(key, status, message, newExecutionId);
+		write("action " + key + " is " + status, () -> this.audit.finish(key, status, message, newExecutionId));
+	}
+
+	/** Does not throw: until this is recorded, nobody can do anything with the execution. */
+	private void write(String fact, Runnable update) {
 		try {
 			persist(update);
 		}
 		catch (RuntimeException ex) {
-			logger.warn("BatchHarbor could not record that action " + key + " is " + status + ", it will try again", ex);
-			finishLater(update);
+			logger.warn("BatchHarbor could not record that " + fact + ", it will try again", ex);
+			writeLater(update);
 		}
 	}
 
-	private void finishLater(Runnable update) {
+	private void writeLater(Runnable update) {
 		this.journal.schedule(() -> {
 			try {
 				update.run();
 			}
 			catch (RuntimeException | Error ex) {
 				logger.debug("BatchHarbor still could not record the result of an action", ex);
-				finishLater(update);
+				writeLater(update);
 			}
 		}, JOURNAL_RETRY.toMillis(), TimeUnit.MILLISECONDS);
 	}
@@ -569,13 +582,16 @@ public class ActionService implements DisposableBean {
 
 	/** Retries audit writes so a transient DB error does not leave the execution locked. */
 	private static void persist(Runnable update) {
+		long start = System.nanoTime();
 		for (int attempt = 1;; attempt++) {
 			try {
 				update.run();
 				return;
 			}
 			catch (RuntimeException ex) {
-				if (attempt == MAX_ATTEMPTS) {
+				// Without the database every attempt lasts as long as the timeout of the pool, and the
+				// user is waiting.
+				if (attempt == MAX_ATTEMPTS || System.nanoTime() - start > PATIENCE.toNanos()) {
 					throw ex;
 				}
 				pause(attempt);

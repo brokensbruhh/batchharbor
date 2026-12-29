@@ -3,6 +3,7 @@ package io.github.brokensbruhh.batchharbor.observability;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.github.brokensbruhh.batchharbor.query.ExecutionQueryRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -32,7 +33,7 @@ class BatchHarborMetricsTests {
 	private BatchHarborMetrics metrics;
 
 	private void start(Duration maxAge) {
-		this.metrics = new BatchHarborMetrics(this.queries, mock(NodeRepository.class), null, Duration.ofMinutes(1),
+		this.metrics = new BatchHarborMetrics(this.queries, mock(NodeRepository.class), null, mock(NodeHeartbeat.class),
 				new CachedQuery.Timing(TTL, PATIENCE, maxAge));
 		this.metrics.bindTo(this.registry);
 	}

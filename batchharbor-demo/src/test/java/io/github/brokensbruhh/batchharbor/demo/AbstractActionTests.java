@@ -1,5 +1,7 @@
 package io.github.brokensbruhh.batchharbor.demo;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -9,9 +11,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
+
+import javax.sql.DataSource;
 
 import io.github.brokensbruhh.batchharbor.action.ActionRecord;
 import io.github.brokensbruhh.batchharbor.action.ActionRejectedException;
@@ -24,6 +29,9 @@ import io.github.brokensbruhh.batchharbor.action.ConfirmationRequiredException;
 import io.github.brokensbruhh.batchharbor.action.GracefulStop;
 import io.github.brokensbruhh.batchharbor.action.ExecutionNotFoundException;
 import io.github.brokensbruhh.batchharbor.action.JobLookup;
+import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
+import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
+import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
@@ -43,13 +51,17 @@ import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -60,13 +72,17 @@ abstract class AbstractActionTests {
 
 	private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
-	private static final Duration STALE_AFTER = Duration.ofSeconds(60);
-
 	@Autowired
 	private JobOperator jobOperator;
 
 	@Autowired
 	private JobRepository jobRepository;
+
+	@Autowired
+	private DataSource dataSource;
+
+	@Autowired
+	private DatabaseDialect dialect;
 
 	@Autowired
 	private JdbcTemplate jdbc;
@@ -349,6 +365,43 @@ abstract class AbstractActionTests {
 		awaitEndOfLatest(failed);
 	}
 
+	/** The connection breaks when the database has already saved the lock. */
+	@Test
+	void executionIsNotLockedForeverIfTheAnswerToTheCommitIsLost() throws Exception {
+		long failed = failedExecution();
+		AtomicBoolean answerIsLost = new AtomicBoolean(true);
+		DataSource unreliable = new DelegatingDataSource(this.dataSource) {
+			@Override
+			public Connection getConnection() throws SQLException {
+				Connection real = super.getConnection();
+				Connection connection = mock(Connection.class, delegatesTo(real));
+				willAnswer((call) -> {
+					real.commit();
+					if (answerIsLost.getAndSet(false)) {
+						throw new SQLException("connection reset", "08006");
+					}
+					return null;
+				}).given(connection).commit();
+				return connection;
+			}
+		};
+		ActionService node = node(this.jobOperator, 1, (name) -> this.probe, new AuditRepository(unreliable, this.dialect,
+				BatchHarborTables.nextTo("BATCH_"), new SecretMasker(List.of())));
+		ActionRequest click = restart(failed);
+		try {
+			assertThatExceptionOfType(DataAccessException.class).isThrownBy(() -> node.execute(click));
+			assertThat(answerIsLost).isFalse();
+			assertThat(this.audit.find(click.key())).isEmpty();
+			assertThat(attempts(failed)).as("nothing has started").hasSize(1);
+
+			assertThat(this.actions.execute(click).status()).isEqualTo(ActionStatus.SUCCEEDED);
+			awaitEndOfLatest(failed);
+		}
+		finally {
+			node.destroy();
+		}
+	}
+
 	/** The new execution must not inherit the "already recovered" mark. */
 	@Test
 	void executionCanBeRecoveredAgainAfterTheNextCrash() throws Exception {
@@ -449,8 +502,12 @@ abstract class AbstractActionTests {
 	}
 
 	private ActionService node(JobOperator operator, int poolSize, JobLookup jobs) {
-		return new ActionService(this.jobRepository, operator, jobs, this.queries, this.nodes, this.audit,
-				this.jobStarts, this.heartbeat.nodeId(), STALE_AFTER, poolSize);
+		return node(operator, poolSize, jobs, this.audit);
+	}
+
+	private ActionService node(JobOperator operator, int poolSize, JobLookup jobs, AuditRepository journal) {
+		return new ActionService(this.jobRepository, operator, jobs, this.queries, this.nodes, journal, this.jobStarts,
+				this.heartbeat, poolSize);
 	}
 
 	private static ActionRequest restart(long id) {

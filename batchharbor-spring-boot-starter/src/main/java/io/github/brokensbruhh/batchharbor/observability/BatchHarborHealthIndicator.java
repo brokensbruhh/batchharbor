@@ -28,22 +28,19 @@ public class BatchHarborHealthIndicator implements HealthIndicator, DisposableBe
 
 	private final NodeHeartbeat heartbeat;
 
-	private final Duration staleAfter;
-
 	private final Clock clock;
 
 	private final CachedQuery<Counts> counts;
 
 	public BatchHarborHealthIndicator(NodeHeartbeat heartbeat, NodeRepository nodes, ExecutionQueryRepository queries,
-			Duration staleAfter, Clock clock) {
+			Clock clock) {
 		this.heartbeat = heartbeat;
-		this.staleAfter = staleAfter;
 		this.clock = clock;
-		this.counts = new CachedQuery<>("batchharbor-health", () -> count(nodes, queries, staleAfter), TIMING);
+		this.counts = new CachedQuery<>("batchharbor-health", () -> count(nodes, queries, heartbeat), TIMING);
 	}
 
-	private static Counts count(NodeRepository nodes, ExecutionQueryRepository queries, Duration staleAfter) {
-		long liveNodes = nodes.countLiveNodes(staleAfter);
+	private static Counts count(NodeRepository nodes, ExecutionQueryRepository queries, NodeHeartbeat heartbeat) {
+		long liveNodes = nodes.countLiveNodes(heartbeat.allowedSilence());
 		try {
 			return new Counts(liveNodes, queries.countStuck());
 		}
@@ -59,7 +56,7 @@ public class BatchHarborHealthIndicator implements HealthIndicator, DisposableBe
 		Instant lastBeatAt = this.heartbeat.lastBeatAt();
 		String lastError = this.heartbeat.lastError();
 		boolean stale = this.heartbeat.isRunning()
-				&& (lastBeatAt == null || Duration.between(lastBeatAt, now).compareTo(this.staleAfter) > 0);
+				&& (lastBeatAt == null || Duration.between(lastBeatAt, now).compareTo(this.heartbeat.staleAfter()) > 0);
 		CachedQuery.Answer<Counts> answer = this.counts.get();
 		Throwable error = answer.error();
 		// If the heartbeat gets through, the database works, and the pool is just busy.

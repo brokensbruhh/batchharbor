@@ -1,6 +1,7 @@
 package io.github.brokensbruhh.batchharbor.autoconfigure;
 
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 
@@ -50,6 +51,11 @@ record BatchDatabase(DataSource dataSource, BatchTables tables, BatchHarborTable
 					+ List.of(beans.getBeanNamesForType(DataSource.class)) + ". Add @BatchDataSource to that bean");
 		}
 		return create(found, prefix, ownPrefix);
+	}
+
+	/** For queries that are cancelled after {@code queryTimeout}. */
+	DataSource dataSource(Duration queryTimeout) {
+		return NetworkTimeoutDataSource.wrap(this.dataSource, queryTimeout);
 	}
 
 	private static BatchDatabase create(DataSource dataSource, String prefix, @Nullable String ownPrefix) {

@@ -18,6 +18,8 @@ import javax.sql.DataSource;
 import com.mysql.cj.jdbc.MysqlDataSource;
 import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
+import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
+import io.github.brokensbruhh.batchharbor.node.NodeRepository;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.mysql.MySQLContainer;
@@ -27,6 +29,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
+import static org.mockito.Mockito.mock;
 
 /**
  * Not a part of the build. Run with {@code mvnw test -pl batchharbor-core -Dtest=QueryBenchmark}.
@@ -113,8 +117,8 @@ class QueryBenchmark {
 
 	private Map<String, Long> measure(DataSource dataSource) {
 		ExecutionQueryRepository queries = new ExecutionQueryRepository(dataSource, DatabaseDialect.detect(dataSource),
-				new BatchTables("BATCH_"), BatchHarborTables.nextTo("BATCH_"), ZoneOffset.UTC, Duration.ofSeconds(60),
-				Clock.systemUTC());
+				new BatchTables("BATCH_"), BatchHarborTables.nextTo("BATCH_"), ZoneOffset.UTC,
+				new NodeHeartbeat(mock(NodeRepository.class), Duration.ofSeconds(10), Duration.ofSeconds(60)), Clock.systemUTC());
 		Instant dayAgo = Instant.now().minus(1, ChronoUnit.DAYS);
 		Map<String, Long> result = new LinkedHashMap<>();
 		result.put("first page", median(() -> queries.findExecutions(ExecutionFilter.all(), null, 50)));
