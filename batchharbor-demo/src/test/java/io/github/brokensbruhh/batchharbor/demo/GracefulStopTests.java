@@ -1,6 +1,8 @@
 package io.github.brokensbruhh.batchharbor.demo;
 
 import java.io.IOException;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,15 +18,21 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.launch.JobRestartException;
+import org.springframework.batch.core.launch.support.JobExecutionShutdownHook;
+import org.springframework.batch.core.repository.JobRepository;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.awaitility.Awaitility.await;
 
 /**
@@ -62,6 +70,40 @@ class GracefulStopTests {
 		application.close();
 
 		assertThat(status("killed")).isIn("STARTED", "UNKNOWN");
+	}
+
+	/**
+	 * The JVM runs the shutdown hook of Spring Batch and the one of Spring Boot at the same time. The
+	 * first saves the stopped job and then its step, the second closes the connection pool. The lock
+	 * makes the pool close between these two updates.
+	 */
+	@Test
+	void hookOfSpringBatchMayLeaveTheStepStarted() throws Exception {
+		ConfigurableApplicationContext application = start(false);
+		startJob(application, "importPayments", "hook", 100, 1000);
+		await().atMost(TIMEOUT).ignoreExceptions().until(() -> savePaymentsStatus("hook").equals("STARTED"));
+		Thread hook = new JobExecutionShutdownHook(jobExecution(application, "hook"),
+				application.getBean(JobOperator.class));
+
+		try (Connection connection = postgres.getPostgresDatabase().getConnection();
+				Statement statement = connection.createStatement()) {
+			connection.setAutoCommit(false);
+			statement.execute("SELECT * FROM BATCH_STEP_EXECUTION WHERE JOB_EXECUTION_ID = " + execution("hook")
+					+ " FOR UPDATE");
+			hook.start();
+			await().atMost(TIMEOUT).until(() -> status("hook").equals("STOPPED"));
+			application.close();
+		}
+		hook.join();
+
+		assertThat(status("hook")).isEqualTo("STOPPED");
+		assertThat(savePaymentsStatus("hook")).isEqualTo("STARTED");
+		try (ConfigurableApplicationContext next = start(false)) {
+			JobExecution stopped = jobExecution(next, "hook");
+			assertThatExceptionOfType(JobRestartException.class)
+				.isThrownBy(() -> next.getBean(JobOperator.class).restart(stopped))
+				.withCauseInstanceOf(JobExecutionAlreadyRunningException.class);
+		}
 	}
 
 	@Test
@@ -109,7 +151,7 @@ class GracefulStopTests {
 	@Test
 	void jobThatDoesNotStopDelaysTheShutdownOnlyUntilTheTimeout() {
 		ConfigurableApplicationContext application = start(true, "--batchharbor.shutdown.timeout=2s");
-		startJob(application, "callBank", "deaf", 600);
+		startJob(application, "callBank", "deaf", 600, 30);
 		await().atMost(TIMEOUT)
 			.until(() -> jdbc.queryForObject("SELECT COUNT(*) FROM TEST_BANK_CALL", Integer.class) > 2);
 		long start = System.nanoTime();
@@ -131,13 +173,14 @@ class GracefulStopTests {
 	}
 
 	private static void startImport(ConfigurableApplicationContext application, String batch, long total) {
-		startJob(application, "importPayments", batch, total);
+		startJob(application, "importPayments", batch, total, 30);
 	}
 
-	private static void startJob(ConfigurableApplicationContext application, String job, String batch, long total) {
+	private static void startJob(ConfigurableApplicationContext application, String job, String batch, long total,
+			long delayMs) {
 		JobParameters parameters = new JobParametersBuilder().addString("batch", batch)
 			.addLong("total", total)
-			.addLong("delayMs", 30L)
+			.addLong("delayMs", delayMs)
 			.toJobParameters();
 		JobOperator operator = application.getBean(JobOperator.class);
 		Job bean = application.getBean(job, Job.class);
@@ -169,6 +212,15 @@ class GracefulStopTests {
 	private static long execution(String batch) {
 		return jdbc.queryForObject("SELECT MAX(JOB_EXECUTION_ID) FROM BATCH_JOB_EXECUTION_PARAMS "
 				+ "WHERE PARAMETER_NAME = 'batch' AND PARAMETER_VALUE = ?", Long.class, batch);
+	}
+
+	private static JobExecution jobExecution(ConfigurableApplicationContext application, String batch) {
+		return application.getBean(JobRepository.class).getJobExecution(execution(batch));
+	}
+
+	private static String savePaymentsStatus(String batch) {
+		return jdbc.queryForObject("SELECT STATUS FROM BATCH_STEP_EXECUTION WHERE JOB_EXECUTION_ID = ? "
+				+ "AND STEP_NAME = 'savePayments'", String.class, execution(batch));
 	}
 
 	private static String status(String batch) {
