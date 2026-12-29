@@ -241,7 +241,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 	void actionDoesNotMakeTheExecutionLonger() {
 		LocalDateTime now = LocalDateTime.now(ZONE);
 		long recovered = this.batch.execution(this.batch.instance("job"), "FAILED", now.minusHours(2), now);
-		this.batch.step(recovered, "settle", "FAILED", now.minusHours(2), now);
+		this.batch.step(recovered, "settle", "FAILED", "EXECUTING", now.minusHours(2), now);
 		this.batch.node(recovered, 3600, false);
 		long abandoned = this.batch.execution(this.batch.instance("job"), "ABANDONED", now.minusHours(1), now.plusHours(1));
 		this.batch.node(abandoned, 0, true);
@@ -261,13 +261,29 @@ abstract class AbstractExecutionQueryRepositoryTests {
 	@Test
 	void doesNotInventADurationIfTheNodeDiedAtOnce() {
 		LocalDateTime now = LocalDateTime.now(ZONE);
-		long recovered = this.batch.execution(this.batch.instance("job"), "FAILED", now.minusHours(2), now);
-		this.batch.step(recovered, "settle", "FAILED", now.minusHours(2), now);
+		LocalDateTime start = now.minusHours(2);
+		long recovered = this.batch.execution(this.batch.instance("job"), "FAILED", start, now);
+		this.batch.step(recovered, "check", "COMPLETED", start, start.plusSeconds(3));
+		this.batch.step(recovered, "send", "FAILED", start, start.plusSeconds(4));
+		this.batch.step(recovered, "settle", "FAILED", "EXECUTING", start.plusSeconds(4), now);
 		this.batch.node(recovered, 2 * 3600 + 5, false);
 
 		ExecutionDetails details = this.queries.findExecution(recovered).orElseThrow();
 		assertThat(details.summary().duration()).isNull();
-		assertThat(details.steps().get(0).duration()).isNull();
+		assertThat(details.steps()).extracting(ExecutionDetails.Step::duration)
+			.as("recover replaces only the end of the step that was running")
+			.containsExactly(Duration.ofSeconds(3), Duration.ofSeconds(4), null);
+	}
+
+	/** Old tables in MySQL have no fractions of a second. */
+	@Test
+	void endMayBeTheSameAsTheStart() {
+		long id = this.batch.execution(this.batch.instance("job"), "COMPLETED", START, START);
+		this.batch.step(id, "check", "COMPLETED", START, START);
+
+		ExecutionDetails details = this.queries.findExecution(id).orElseThrow();
+		assertThat(details.summary().duration()).isZero();
+		assertThat(details.steps().get(0).duration()).isZero();
 	}
 
 	@Test

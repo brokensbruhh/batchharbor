@@ -164,7 +164,7 @@ it('partitions are one row, also when some were done by an earlier run', () => {
   })
   expect(rows.map((it) => it.name)).toEqual(['check', 'manager', 'sync', 'lonely:p1'])
   expect(rows[0]).toMatchObject({ doneIn: 1, state: 'COMPLETED' })
-  expect(rows[2]).toMatchObject({ state: 'FAILED', read: 20, written: 18, skipped: 2, endedAt: Date.parse('2026-12-22T10:00:30Z') })
+  expect(rows[2]).toMatchObject({ state: 'FAILED', read: 20, written: 18, skipped: 2, durationMs: 30_000 })
   expect(rows[2]!.parts.map((it) => [it.name, it.doneIn])).toEqual([
     ['p9', null],
     ['p2', null],

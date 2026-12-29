@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -55,14 +56,18 @@ public class SecretMasker {
 	/** For example, response="6629", and in JSON response=\"6629\". */
 	private static final String FIELD = "[\\w.-]{1,40}=(?:\\\\{0,3}\"(?=[^\\s,;\\]})])[^\"\r\n]*+\"?+|[^\\s,\"'\\]}]*+)";
 
+	/** There may be two such headers in one line. The name of the second one is not a key. */
+	private static final String NEXT_HEADER = "[\\W&&\\S]{0,5}[\\w-]{0,40}authorization[\"']?\\s{0,5}[=:]";
+
 	/**
 	 * A scheme, and after it a word or, as in Digest, a list of fields. A scheme that is not well
 	 * known is hidden too, because it may be a key without any scheme.
 	 */
 	private static final Pattern AUTHORIZATION = Pattern
 		.compile("(?i)(authorization[\"']?\\s{0,5}[=:]\\h{0,5}[\\[\"']{0,2})"
-				+ "(?:((?:bearer|basic|digest|negotiate)\\h{1,5})|" + WORD + "\\h{1,5})?"
-				+ "(?:(?=[\\w.-]{1,40}=[\\w\"\\\\])" + FIELD + "(?:\\h{0,5},\\h{0,5}" + FIELD + ")*+|" + WORD + ")");
+				+ "(?:((?:bearer|basic|digest|negotiate)\\h{1,5})|" + WORD + "\\h{1,5}(?!" + NEXT_HEADER + "))?"
+				+ "(?:(?=[\\w.-]{1,40}=[\\w\"\\\\])" + FIELD + "(?:\\h{0,5},\\h{0,5}(?!" + NEXT_HEADER + ")"
+				+ FIELD + ")*+|" + WORD + ")(?=(\\h?))");
 
 	private static final Pattern COOKIE = Pattern
 		.compile("(?i)(cookies?[\"']?\\s{0,5}[=:]\\s{0,5})(?:\"[^\"]*\"|'[^']*'|[^\\s;,]++(?:;\\s{0,5}[^\\s;,]++)*+)");
@@ -108,9 +113,21 @@ public class SecretMasker {
 		result = replaceSecondPart(QUERY, result);
 		result = JWT.matcher(result).replaceAll(MASK);
 		result = replaceSecondPart(BEARER, result);
-		result = AUTHORIZATION.matcher(result).replaceAll("$1$2" + Matcher.quoteReplacement(MASK));
+		result = AUTHORIZATION.matcher(result).replaceAll(SecretMasker::hideAuthorization);
 		result = replaceSecondPart(COOKIE, result);
 		return replaceSecondPart(this.assignment, result);
+	}
+
+	/**
+	 * An error is masked when it is saved and again when it is shown. If more text follows, one mask
+	 * would then look like a scheme, and the next word like a key.
+	 */
+	private static String hideAuthorization(MatchResult header) {
+		String scheme = header.group(2);
+		if (scheme == null) {
+			scheme = header.group(3).isEmpty() ? "" : MASK + " ";
+		}
+		return Matcher.quoteReplacement(header.group(1) + scheme + MASK);
 	}
 
 	private static String replaceSecondPart(Pattern pattern, String text) {

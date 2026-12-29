@@ -134,7 +134,7 @@ function Row({ row, time, isLive, isPart, children }: RowProps) {
     )
   }
   const end = row.endedAt ?? time.end
-  const isKnown = row.endedAt !== null || isLive
+  const took = isLive && row.endedAt === null && row.startedAt !== null ? end - row.startedAt : row.durationMs
   const notes = [
     [row.filtered, 'filtered'],
     [row.skipped, 'skipped'],
@@ -163,7 +163,7 @@ function Row({ row, time, isLive, isPart, children }: RowProps) {
           </span>
         )}
       </td>
-      <td data-label="Took">{row.startedAt !== null && isKnown && formatDuration(end - row.startedAt)}</td>
+      <td data-label="Took">{took !== null && formatDuration(took)}</td>
       <td className="number" data-label="Read">
         {formatNumber(row.read)}
       </td>

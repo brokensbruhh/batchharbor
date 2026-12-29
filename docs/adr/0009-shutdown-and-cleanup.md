@@ -6,6 +6,7 @@ Date: 2026-12-22. Status: Accepted.
 
 Executions get stuck in `STARTED` not only on hard crashes, but also on routine deployments when the datasource closes mid-chunk before Spring Batch can persist completion (`GracefulStopTests.withoutItTheJobStaysStartedForever`).
 
+- `JobExecutionShutdownHook` from Spring Batch is not enough. The JVM runs all shutdown hooks at the same time, so Spring Boot may close the connection pool after the hook has saved the job and before it saves the step. Then the job is `STOPPED`, its step is still `STARTED`, and a restart is refused (`GracefulStopTests.hookOfSpringBatchMayLeaveTheStepStarted`). Nobody waits for the chunk either.
 - `GracefulStop` signals active jobs on this JVM before datasource teardown and waits for them to commit and stop so they can resume from the saved position. In Docker Compose, a container with an active chunk job stopped in 1.4-1.7 s with status `STOPPED`.
 - `batchharbor.shutdown.stop-jobs` defaults to `false` so adding the starter doesn't change how the host app shuts down unless enabled. Jobs restarted via BatchHarbor's own thread pool are always stopped on shutdown.
 - Shutdown stops go through `ActionService` (same policy, lock, and audit log) under actor `BatchHarbor` with reason `"The application is shutting down"`.

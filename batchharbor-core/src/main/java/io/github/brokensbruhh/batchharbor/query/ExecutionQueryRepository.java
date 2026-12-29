@@ -28,6 +28,7 @@ import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.ExitStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
@@ -273,18 +274,23 @@ public class ExecutionQueryRepository {
 					+ " WHERE JOB_EXECUTION_ID = :id ORDER BY STEP_EXECUTION_ID")
 			.param("id", execution.id())
 			.query((rs, rowNum) -> {
+				BatchStatus status = toStatus(rs.getString("STATUS"));
+				String exitCode = rs.getString("EXIT_CODE");
 				Instant startedAt = toInstant(rs, "START_TIME", this.batchTimeZone);
-				Instant endedAt = toInstant(rs, "END_TIME", this.batchTimeZone);
-				if (startedAt != null && endedAt != null && execution.endedAt() != null
+				Instant savedEnd = toInstant(rs, "END_TIME", this.batchTimeZone);
+				Instant endedAt = savedEnd;
+				// Recover fails a running step and writes its end, but the exit code stays as it was at the start.
+				boolean recovered = status == BatchStatus.FAILED
+						&& ExitStatus.EXECUTING.getExitCode().equals(exitCode);
+				if (recovered && startedAt != null && endedAt != null && execution.endedAt() != null
 						&& endedAt.isAfter(execution.endedAt())) {
-					// Recover has replaced it too.
 					endedAt = startedAt.isAfter(execution.endedAt()) ? startedAt : execution.endedAt();
 				}
 				return new ExecutionDetails.Step(rs.getLong("STEP_EXECUTION_ID"), rs.getString("STEP_NAME"),
-						toStatus(rs.getString("STATUS")).name(), rs.getString("EXIT_CODE"), startedAt, endedAt,
-						duration(startedAt, endedAt, execution.state().isActive()), rs.getLong("READ_COUNT"),
-						rs.getLong("WRITE_COUNT"), rs.getLong("FILTER_COUNT"), rs.getLong("SKIP_COUNT"),
-						rs.getLong("COMMIT_COUNT"), rs.getLong("ROLLBACK_COUNT"),
+						status.name(), exitCode, startedAt, endedAt,
+						duration(startedAt, endedAt, savedEnd, execution.state().isActive()),
+						rs.getLong("READ_COUNT"), rs.getLong("WRITE_COUNT"), rs.getLong("FILTER_COUNT"),
+						rs.getLong("SKIP_COUNT"), rs.getLong("COMMIT_COUNT"), rs.getLong("ROLLBACK_COUNT"),
 						emptyToNull(rs.getString("EXIT_MESSAGE")));
 			})
 			.list();
@@ -382,15 +388,15 @@ public class ExecutionQueryRepository {
 		String hostName = rs.getString("HOST_NAME");
 		Instant heartbeatAt = toInstant(rs, "HEARTBEAT_AT", ZoneOffset.UTC);
 		Instant finishedAt = toInstant(rs, "FINISHED_AT", ZoneOffset.UTC);
+		Instant savedEnd = toInstant(rs, "END_TIME", this.batchTimeZone);
 		Instant endedAt = executionState.isActive() ? null
 				: (executionState == ExecutionState.STUCK && finishedAt != null) ? finishedAt
-				: realEnd(executionState, startedAt, toInstant(rs, "END_TIME", this.batchTimeZone), finishedAt,
-						heartbeatAt);
+				: realEnd(executionState, startedAt, savedEnd, finishedAt, heartbeatAt);
 		ExecutionSummary.Node node = (hostName != null && heartbeatAt != null)
 				? new ExecutionSummary.Node(hostName, heartbeatAt) : null;
 		return new ExecutionSummary(rs.getLong("JOB_EXECUTION_ID"), rs.getLong("JOB_INSTANCE_ID"),
 				rs.getString("JOB_NAME"), executionState, startedAt, endedAt,
-				duration(startedAt, endedAt, executionState.isActive()), node);
+				duration(startedAt, endedAt, savedEnd, executionState.isActive()), node);
 	}
 
 	/**
@@ -414,13 +420,15 @@ public class ExecutionQueryRepository {
 		return lastSeen.isBefore(startedAt) ? startedAt : lastSeen;
 	}
 
-	private @Nullable Duration duration(@Nullable Instant startedAt, @Nullable Instant endedAt, boolean active) {
+	private @Nullable Duration duration(@Nullable Instant startedAt, @Nullable Instant endedAt,
+			@Nullable Instant savedEnd, boolean active) {
 		if (startedAt == null) {
 			return null;
 		}
 		if (endedAt != null) {
-			// Node crashed before recording any progress after start; duration is unknown.
-			return endedAt.equals(startedAt) ? null : Duration.between(startedAt, endedAt);
+			// The node died before its first heartbeat after the start, so nobody knows the real end.
+			boolean unknown = endedAt.equals(startedAt) && !endedAt.equals(savedEnd);
+			return unknown ? null : Duration.between(startedAt, endedAt);
 		}
 		return active ? Duration.between(startedAt, this.clock.instant()) : null;
 	}
