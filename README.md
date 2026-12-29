@@ -42,7 +42,7 @@ Without Docker (uses embedded PostgreSQL on port `15432`, JDK 17+ required):
 
 ## Installation
 
-Requires Java 17+, Spring Boot 4.0-4.2 (Spring MVC), and PostgreSQL or MySQL.
+Requires Java 17+, Spring Boot 4.0-4.2 (Spring MVC), and PostgreSQL or MySQL. With any other database the application does not start. If your tests use H2, set `batchharbor.enabled=false` for them.
 
 Add the starter from Maven Central:
 
@@ -52,6 +52,12 @@ Add the starter from Maven Central:
   <artifactId>batchharbor-spring-boot-starter</artifactId>
   <version>0.2.3</version>
 </dependency>
+```
+
+With Gradle:
+
+```kotlin
+implementation("io.github.brokensbruhh:batchharbor-spring-boot-starter:0.2.3")
 ```
 
 Enable table creation (for dev/local setups):
@@ -76,6 +82,17 @@ batchharbor:
 | `BATCHHARBOR_OPERATOR` | Read access + stop, restart, recover, abandon |
 
 The authority in Spring Security needs the usual prefix: `ROLE_BATCHHARBOR_OPERATOR`. `hasRole` and `roles(...)` add it, but roles from a JWT often come without it, or with `SCOPE_`. A `RoleHierarchy` is not taken into account.
+
+To try the actions on your computer, give the role to the default user of Spring Boot:
+
+```yaml
+spring:
+  security:
+    user:
+      name: admin
+      password: admin
+      roles: BATCHHARBOR_OPERATOR
+```
 
 For Flyway/Liquibase migrations, use the DDL scripts for [PostgreSQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-postgresql.sql) or [MySQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-mysql.sql). On large histories, apply the optional indexes in [docs/sql](docs/sql).
 

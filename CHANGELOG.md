@@ -31,6 +31,7 @@
 - In Safari before 27 any click at the top of the start page opened the last run of the list. On a wide screen only the name of a job is a link now. You can also select the text of a row and see the full start time on hover.
 - The list of steps shows `0 ms` for a step that took no time. On a phone it no longer has a label `Took` with nothing after it.
 - If a class of the application extends `JdbcDefaultBatchConfiguration`, BatchHarbor takes the database and the table prefix from it. Without that it read the `BATCH_*` tables, or did not start with two `DataSource` beans.
+- If the `BATCHHARBOR_*` tables do not exist, the log says so and tells how to create them. It used to show only the SQL that had failed.
 
 ## [0.2.3] - 2026-12-27
 

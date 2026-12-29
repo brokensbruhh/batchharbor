@@ -42,7 +42,7 @@ docker compose up --build
 
 ## Подключение
 
-Нужны Java 17+, Spring Boot 4.0-4.2 (Spring MVC) и PostgreSQL или MySQL.
+Нужны Java 17+, Spring Boot 4.0-4.2 (Spring MVC) и PostgreSQL или MySQL. С другой базой приложение не запустится. Если в тестах у вас H2, поставьте для них `batchharbor.enabled=false`.
 
 Добавьте стартер из Maven Central:
 
@@ -52,6 +52,12 @@ docker compose up --build
   <artifactId>batchharbor-spring-boot-starter</artifactId>
   <version>0.2.3</version>
 </dependency>
+```
+
+Для Gradle:
+
+```kotlin
+implementation("io.github.brokensbruhh:batchharbor-spring-boot-starter:0.2.3")
 ```
 
 Для локальной разработки включите создание таблиц:
@@ -70,15 +76,26 @@ batchharbor:
     enabled: true      # нужен Spring Security
 ```
 
-Если Spring Security подключён, для просмотра нужна роль `BATCHHARBOR_VIEWER`, для действий - `BATCHHARBOR_OPERATOR`.
+Если Spring Security подключён, для просмотра нужна роль `BATCHHARBOR_VIEWER`, для действий - `BATCHHARBOR_OPERATOR`. Чтобы попробовать у себя на компьютере, дайте роль стандартному пользователю Spring Boot:
+
+```yaml
+spring:
+  security:
+    user:
+      name: admin
+      password: admin
+      roles: BATCHHARBOR_OPERATOR
+```
+
+В самом Spring Security роль называется с приставкой: `ROLE_BATCHHARBOR_OPERATOR`. `hasRole` и `roles(...)` добавляют её сами, а роли из JWT часто приходят без неё или с `SCOPE_`. `RoleHierarchy` не учитывается.
 
 Для Flyway и Liquibase есть готовые скрипты: [PostgreSQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-postgresql.sql) и [MySQL](batchharbor-core/src/main/resources/io/github/brokensbruhh/batchharbor/schema-mysql.sql). Если история запусков большая, добавьте индексы из [docs/sql](docs/sql).
 
-Несколько приложений могут работать с одной базой, если у каждого свой `spring.batch.jdbc.table-prefix`. BatchHarbor хранит свои таблицы рядом: для `ORDERS_BATCH_` это `ORDERS_BATCHHARBOR_NODE` и так далее. Если создаёте их скриптом, впишите туда свой префикс. Только в именах индексов (`BATCHHARBOR_IX_...`) не указывайте схему: база такого не принимает.
+Несколько приложений могут работать с одной базой, если у каждого свой `spring.batch.jdbc.table-prefix`. BatchHarbor хранит свои таблицы рядом: для `ORDERS_BATCH_` это `ORDERS_BATCHHARBOR_NODE` и так далее. Если создаёте их скриптом, впишите туда свой префикс. Только в именах индексов (`BATCHHARBOR_IX_...`) не указывайте схему: база такого не принимает. Другой префикс задаётся в `batchharbor.schema.table-prefix`.
 
 Стартер нужен и на воркерах без веб-сервера. Иначе консоль не узнает, живы ли они.
 
-Spring Batch 6 может хранить джобы в памяти: так бывает, если в приложении есть `@EnableBatchProcessing` без `@EnableJdbcJobRepository`. Тогда показывать нечего, консоль не включится и напишет об этом в лог.
+Spring Batch 6 может хранить джобы в памяти: так бывает, если в приложении есть класс с `@EnableBatchProcessing`, но без `@EnableJdbcJobRepository`, или класс, который наследует `DefaultBatchConfiguration`. Тогда показывать нечего, консоль не включится и напишет об этом в лог. С MongoDB то же самое.
 
 ## Что умеет
 
@@ -100,12 +117,12 @@ Spring Batch 6 может хранить джобы в памяти: так бы
 max(batchharbor_executions_stuck) > 0
 ```
 
-С Actuator появится проверка `batchHarbor`. Она становится `DOWN`, когда узел не может записать свой пульс или прочитать базу. Зависшие джобы видны в деталях, но статус не меняют. Если все соединения с базой заняты, проверка ответит за полсекунды и покажет последние известные числа. Стандартная проверка `db` из Spring Boot в этом случае ждёт свободное соединение.
+С Actuator появится проверка `batchHarbor`. Она становится `DOWN`, когда узел не может записать свой пульс или прочитать базу. Зависшие джобы видны в деталях, но статус не меняют. Если все соединения с базой заняты, проверка ответит за полсекунды и покажет последние известные числа. Стандартная проверка `db` из Spring Boot в этом случае ждёт свободное соединение. Выключить `batchHarbor` можно настройкой `management.health.batchharbor.enabled=false`.
 
 ## Безопасность
 
 - Действия по умолчанию выключены, а без Spring Security не включатся вообще.
-- Значения параметров с `password`, `secret`, `token`, `key`, `authorization`, `cookie` в имени скрываются, в том числе в текстах ошибок и в журнале. Ещё скрываются пароли в адресах, подписи временных ссылок (Azure, Amazon S3, Google Cloud) и JWT. Свои слова можно добавить в `batchharbor.masking.additional-keys`. Поймать всё так нельзя, поэтому не кладите секреты в параметры джоб.
+- Значения параметров с `password`, `secret`, `token`, `key`, `authorization`, `cookie` в имени скрываются, в том числе в текстах ошибок и в журнале. Ещё скрываются пароли в адресах, подписи временных ссылок (Azure, Amazon S3, Google Cloud), JWT и заголовки `Authorization` и `Cookie`. Свои слова можно добавить в `batchharbor.masking.additional-keys`. Поймать всё так нельзя, поэтому не кладите секреты в параметры джоб.
 - Без Spring Security консоль увидит любой, кто может открыть приложение.
 - Скрипты и шрифты лежат внутри JAR, наружу консоль ничего не запрашивает.
 

@@ -6,6 +6,7 @@ import javax.sql.DataSource;
 
 import io.github.brokensbruhh.batchharbor.action.ActionService;
 import io.github.brokensbruhh.batchharbor.action.AuditRepository;
+import io.github.brokensbruhh.batchharbor.cleanup.NodeCleanup;
 import io.github.brokensbruhh.batchharbor.masking.SecretMasker;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.node.NodeRepository;
@@ -129,14 +130,23 @@ class BatchHarborAutoConfigurationTests {
 	}
 
 	@Test
+	void cleanupCanBeTurnedOff() {
+		this.withBatch.run((context) -> assertThat(context).hasSingleBean(NodeCleanup.class));
+		this.withBatch.withPropertyValues("batchharbor.cleanup.enabled=false")
+			.run((context) -> assertThat(context).hasNotFailed().doesNotHaveBean(NodeCleanup.class));
+	}
+
+	@Test
 	void namesAnUnsupportedDatabase() {
-		new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(BatchHarborAutoConfiguration.class))
+		ApplicationContextRunner withH2 = new ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(BatchHarborAutoConfiguration.class))
 			.withBean(DataSource.class, () -> database("H2"))
 			.withBean(JobRepository.class, () -> mock(JobRepository.class))
-			.withBean(JobOperator.class, () -> mock(JobOperator.class))
-			.run((context) -> assertThat(context).getFailure()
-				.rootCause()
-				.hasMessageContaining("does not support database 'H2'"));
+			.withBean(JobOperator.class, () -> mock(JobOperator.class));
+		withH2.run((context) -> assertThat(context).getFailure()
+			.rootCause()
+			.hasMessageContaining("does not support database 'H2'"));
+		withH2.withPropertyValues("batchharbor.enabled=false").run((context) -> assertThat(context).hasNotFailed());
 	}
 
 	@Test
