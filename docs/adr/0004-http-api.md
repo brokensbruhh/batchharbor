@@ -13,10 +13,16 @@ BatchHarbor runs inside a host Spring Boot application that may customize global
 - Separate `ApiModel` DTOs from internal query records so core refactors do not break the JSON contract.
 - Keep web auto-configuration optional (`@ConditionalOnWebApplication`) so headless worker nodes only run heartbeats and tracking.
 
+## Actions from other sites
+
+An action needs the `Idempotency-Key` header, and a page of another site can send it only if CORS allows that. But some applications turn CSRF protection off and open CORS for every site, cookies included. Then any page could restart jobs on behalf of an operator who has opened it.
+
+So an action is also rejected if the `Sec-Fetch-Site` header is `cross-site` or `same-site`. Browsers send this header over HTTPS and to localhost, and a page cannot change it. Comparing `Origin` with the address of the server would work over plain HTTP too, but behind a proxy these are often different.
+
 ## Secret masking
 
 - Parameter values are masked when their name matches `password`, `secret`, `token`, `key`, `credential`, etc., or any substring configured in `batchharbor.masking.additional-keys`.
-- Matching values, `key=value` secret assignments, `Bearer`/`Basic` tokens, and credentials in URLs are also masked in `FAILURE_CAUSE`, `EXIT_MESSAGE`, and audit `REASON`.
+- Matching values, `key=value` secret assignments, `Bearer`/`Basic` tokens, credentials in URLs, and signatures of temporary links are also masked in `FAILURE_CAUSE`, `EXIT_MESSAGE`, and audit `REASON`.
 - Masking can't catch secrets under arbitrary names; don't put secrets in job parameters.
 
 ## Consequences

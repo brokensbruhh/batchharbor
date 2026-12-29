@@ -150,7 +150,7 @@ If all connections of the pool are in use, it answers in half a second with the 
 ## Security
 
 - Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.
-- Parameter values whose names match `password`, `secret`, `token`, `key`, `authorization`, `cookie`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). Audit `REASON` is masked by pattern (URL credentials, JWT, `Authorization` and `Cookie` headers, and `password=` / `secret=` / `token=` / `additional-keys` values). Masking won't catch everything, so don't put secrets in job parameters or audit reasons.
+- Parameter values whose names match `password`, `secret`, `token`, `key`, `authorization`, `cookie`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). In every text, audit `REASON` included, it also hides credentials in URLs, signatures of temporary links (Azure, Amazon S3, Google Cloud), JWT, `Authorization` and `Cookie` headers, and values like `password=`, `secret=` and `token=`. Masking won't catch everything, so don't put secrets in job parameters or audit reasons.
 - Without Spring Security, anyone with network access to the app can view the console.
 - All UI assets and fonts are bundled in the JAR with a strict CSP (no external requests).
 

@@ -1,18 +1,32 @@
 package io.github.brokensbruhh.batchharbor.web;
 
-import org.junit.jupiter.api.Test;
+import java.net.http.HttpResponse;
+import java.util.UUID;
 
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** An application that has Spring Security, but forgot to protect the console. */
+/** An application that has Spring Security, but lets everybody in and turns its protection off. */
+@TestPropertySource(properties = "batchharbor.actions.enabled=true")
 class OpenSecurityConsoleTests extends AbstractConsoleTests {
 
 	private final ConsoleClient anonymous;
@@ -28,6 +42,31 @@ class OpenSecurityConsoleTests extends AbstractConsoleTests {
 		assertThat(this.anonymous.json("/session").get("user").isNull()).isTrue();
 	}
 
+	/** An operator has signed in and opened a page of another site in the same browser. */
+	@ParameterizedTest
+	@ValueSource(strings = { "cross-site", "same-site" })
+	void actionsFromOtherSitesAreRejected(String site) throws Exception {
+		ConsoleClient operator = this.anonymous.as("operator");
+		long failed = run(this.leaking,
+				new JobParametersBuilder().addString("id", UUID.randomUUID().toString()).toJobParameters())
+			.getId();
+		assertThat(operator
+			.send("OPTIONS", "/executions/" + failed + "/actions", "", "Origin", "https://other.example",
+					"Access-Control-Request-Method", "POST", "Access-Control-Request-Headers", "idempotency-key")
+			.statusCode()).as("the application lets other sites send any request").isEqualTo(200);
+
+		PlainApplicationConsoleTests.assertProblem(restart(operator, failed, "https://other.example", site), 403);
+
+		assertThat(operator.json("/audit?execution=" + failed).get("items")).isEmpty();
+		assertThat(restart(operator, failed, "https://app.example", "same-origin").statusCode()).isEqualTo(200);
+	}
+
+	private static HttpResponse<String> restart(ConsoleClient client, long id, String origin, String site)
+			throws Exception {
+		return client.send("POST", "/executions/" + id + "/actions", "{\"type\": \"RESTART\"}", "Idempotency-Key",
+				UUID.randomUUID().toString(), "Origin", origin, "Sec-Fetch-Site", site);
+	}
+
 	@Configuration
 	@EnableAutoConfiguration
 	@Import(TestJobs.class)
@@ -35,7 +74,29 @@ class OpenSecurityConsoleTests extends AbstractConsoleTests {
 
 		@Bean
 		SecurityFilterChain everybodyIsWelcome(HttpSecurity http) throws Exception {
-			return http.authorizeHttpRequests((requests) -> requests.anyRequest().permitAll()).build();
+			return http.authorizeHttpRequests((requests) -> requests.anyRequest().permitAll())
+				.csrf((csrf) -> csrf.disable())
+				.cors(Customizer.withDefaults())
+				.httpBasic(Customizer.withDefaults())
+				.build();
+		}
+
+		@Bean
+		WebMvcConfigurer everySiteIsWelcome() {
+			return new WebMvcConfigurer() {
+
+				@Override
+				public void addCorsMappings(CorsRegistry registry) {
+					registry.addMapping("/**").allowedOriginPatterns("*").allowCredentials(true);
+				}
+
+			};
+		}
+
+		@Bean
+		UserDetailsService users() {
+			return new InMemoryUserDetailsManager(
+					User.withUsername("operator").password("{noop}operator").roles("BATCHHARBOR_OPERATOR").build());
 		}
 
 	}

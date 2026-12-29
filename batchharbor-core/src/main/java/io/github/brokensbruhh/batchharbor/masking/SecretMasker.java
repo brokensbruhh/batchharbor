@@ -1,6 +1,7 @@
 package io.github.brokensbruhh.batchharbor.masking;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -23,14 +24,25 @@ public class SecretMasker {
 
 	/** Without "key": "duplicate key: 5" is the most useful part of an error. */
 	private static final List<String> SENSITIVE_WORDS_IN_TEXT = List.of("password", "passwd", "pwd", "secret", "token",
-			"api[-_]?key", "credential", "passphrase", "jwt");
+			"(?:api|private)[-_]?key", "credential", "passphrase", "jwt");
 
 	/** Shorter values would turn ordinary words and numbers of a text into asterisks. */
 	private static final int MIN_VALUE_LENGTH = 4;
 
-	/** The password may have a slash, but {@code //host:8080/a@b} has no password. */
+	/**
+	 * The password may have a slash or even an at sign, but {@code //host:8080/a@b} has no password.
+	 * Oracle has its own form: {@code jdbc:oracle:thin:user/password@host}.
+	 */
 	private static final Pattern URL_PASSWORD = Pattern
-		.compile("(://[^\\s/:@]*:)(?!\\d{1,5}[/,?])[^\\s@]{1,200}(?=@)");
+		.compile("(://[^\\s/:@]*:|jdbc:oracle:\\w+:[^\\s/@]+/)(?!\\d{1,5}[/,?])"
+				+ "[^\\s@]{1,200}(?:@[^\\s/@?,]{1,200}){0,5}(?=@)");
+
+	/**
+	 * In a URL or a connection string a name with "key" really means a key. The signature is the
+	 * secret part of a temporary link to a file in Azure ("sig"), Amazon S3 or Google Cloud.
+	 */
+	private static final Pattern QUERY = Pattern
+		.compile("(?i)([?&;](?:sig|auth|[\\w.-]{0,40}(?:key|signature))=)[^\\s&;\"'<>]+");
 
 	private static final Pattern BEARER = Pattern.compile("(?i)(\\b(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]{8,}");
 
@@ -38,9 +50,19 @@ public class SecretMasker {
 	private static final Pattern JWT = Pattern
 		.compile("(?<![\\w-])eyJ[\\w-]{5,}\\.[\\w-]*\\.[\\w-]*(?:\\.[\\w-]*){0,2}");
 
+	private static final String WORD = "[^\\s,;\"'\\]}]++";
+
+	/** For example, response="6629", and in JSON response=\"6629\". */
+	private static final String FIELD = "[\\w.-]{1,40}=(?:\\\\{0,3}\"(?=[^\\s,;\\]})])[^\"\r\n]*+\"?+|[^\\s,\"'\\]}]*+)";
+
+	/**
+	 * A scheme, and after it a word or, as in Digest, a list of fields. A scheme that is not well
+	 * known is hidden too, because it may be a key without any scheme.
+	 */
 	private static final Pattern AUTHORIZATION = Pattern
-		.compile("(?i)(authorization[\"']?\\s{0,5}[=:]\\s{0,5}[\\[\"']{0,2}(?:(?:bearer|basic|digest|negotiate)\\s+)?)"
-				+ "[^\\s,;\"'\\]}]+");
+		.compile("(?i)(authorization[\"']?\\s{0,5}[=:]\\h{0,5}[\\[\"']{0,2})"
+				+ "(?:((?:bearer|basic|digest|negotiate)\\h{1,5})|" + WORD + "\\h{1,5})?"
+				+ "(?:(?=[\\w.-]{1,40}=[\\w\"\\\\])" + FIELD + "(?:\\h{0,5},\\h{0,5}" + FIELD + ")*+|" + WORD + ")");
 
 	private static final Pattern COOKIE = Pattern
 		.compile("(?i)(cookies?[\"']?\\s{0,5}[=:]\\s{0,5})(?:\"[^\"]*\"|'[^']*'|[^\\s;,]++(?:;\\s{0,5}[^\\s;,]++)*+)");
@@ -58,7 +80,8 @@ public class SecretMasker {
 		String words = Stream.concat(SENSITIVE_WORDS_IN_TEXT.stream(), additional.stream().map(Pattern::quote))
 			.collect(Collectors.joining("|"));
 		this.assignment = Pattern.compile(
-				"(?i)((?:" + words + ")[\\w.-]{0,40}[\"']?\\s{0,5}[=:]\\s{0,5})(\"[^\"]*\"|'[^']*'|[^\\s,;&)}\\]]+)");
+				"(?i)((?:" + words + ")[\\w.-]{0,40}[\"']?\\s{0,5}[=:]\\s{0,5})"
+						+ "(\"(?:[^\"\\\\]|\\\\.)*+\"|'[^']*'|[^\\s,;&)}\\]]+)");
 	}
 
 	public boolean isSensitive(String parameterName) {
@@ -75,15 +98,17 @@ public class SecretMasker {
 			return null;
 		}
 		String result = text;
-		for (String secret : secrets) {
+		// The longest first: one value may be the beginning of another.
+		for (String secret : secrets.stream().sorted(Comparator.comparingInt(String::length).reversed()).toList()) {
 			if (secret.length() >= MIN_VALUE_LENGTH) {
 				result = result.replace(secret, MASK);
 			}
 		}
 		result = replaceSecondPart(URL_PASSWORD, result);
+		result = replaceSecondPart(QUERY, result);
 		result = JWT.matcher(result).replaceAll(MASK);
 		result = replaceSecondPart(BEARER, result);
-		result = replaceSecondPart(AUTHORIZATION, result);
+		result = AUTHORIZATION.matcher(result).replaceAll("$1$2" + Matcher.quoteReplacement(MASK));
 		result = replaceSecondPart(COOKIE, result);
 		return replaceSecondPart(this.assignment, result);
 	}

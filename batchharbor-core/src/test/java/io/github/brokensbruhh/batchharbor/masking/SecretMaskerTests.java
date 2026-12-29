@@ -40,22 +40,64 @@ class SecretMaskerTests {
 			iban=KZ123                                   | iban=******
 			rejected eyJhbGciOi.eyJzdWIi.c2ln, retry      | rejected ******, retry
 			unsigned eyJhbGciOi.eyJzdWIi. was sent       | unsigned ****** was sent
-			Authorization: abc123 rejected               | Authorization: ****** rejected
+			Authorization: abc123, retry                 | Authorization: ******, retry
 			{"Authorization":"Digest abc", "id": 5}      | {"Authorization":"Digest ******", "id": 5}
 			headers {Authorization=[Basic YWJj]}         | headers {Authorization=[Basic ******]}
 			Cookie: SESSION=abc; theme=dark              | Cookie: ******
 			{"cookie": "SESSION=abc", "id": 5}           | {"cookie": ******, "id": 5}
 			passphrase=abc jwt=x.y                       | passphrase=****** jwt=******
 			ftp://app:p4/s?s@files/x                     | ftp://app:******@files/x
+			ftp://app:p@ss@files/x                       | ftp://app:******@files/x
+			jdbc:oracle:thin:app/p4ss@//db:1521/x        | jdbc:oracle:thin:app/******@//db:1521/x
+			{"password": "a\\"b c", "id": 5}              | {"password": ******, "id": 5}
+			private_key: abc, privateKey='a b'           | private_key: ******, privateKey=******
 			""")
 	void hidesSecretsInText(String text, String expected) {
 		assertThat(this.masker.maskText(text, List.of())).isEqualTo(expected);
 	}
 
 	@ParameterizedTest
+	@CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+			Authorization: Token sk_live_1 rejected                    | Authorization: ****** rejected
+			{"authorization": "ApiKey YWJj=", "id": 5}                 | {"authorization": "******", "id": 5}
+			[Authorization:"ApiKey YWJj=", Accept:"*/*"]               | [Authorization:"******", Accept:"*/*"]
+			curl -H 'Proxy-Authorization: Custom abc' http://a         | curl -H 'Proxy-Authorization: ******' http://a
+			{Authorization=AWS4-HMAC-SHA256 Credential=A/b, SignedHeaders=host;date, Signature=0af1} 403 | {Authorization=******} 403
+			Authorization: Digest username="ann", realm="a, b", response="6629" -> 401 | Authorization: Digest ****** -> 401
+			[Authorization:"Digest username="ann", response="6629"", Accept:"*/*"] | [Authorization:"Digest ******", Accept:"*/*"]
+			{"Authorization":"OAuth oauth_token=\\"a\\", oauth_signature=\\"b=\\"", "id": 5} | {"Authorization":"******", "id": 5}
+			Authorization: Digest username="ann", response="66         | Authorization: Digest ******
+			Payment{authorization=834512, amount=10, status=DECLINED}  | Payment{authorization=******, amount=10, status=DECLINED}
+			""")
+	void hidesTheWholeAuthorizationHeader(String text, String expected) {
+		assertThat(this.masker.maskText(text, List.of())).isEqualTo(expected);
+	}
+
+	@Test
+	void hidesOnlyTheLineOfTheHeader() {
+		assertThat(this.masker.maskText("Authorization: abc\nAccept: json\nAuthorization:\nHost: a", List.of()))
+			.isEqualTo("Authorization: ******\nAccept: json\nAuthorization:\nHost: a");
+	}
+
+	/** Jobs often read a file by a link that works for a few hours. */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			403 for URL: https://a.blob.core.windows.net/f.csv?sp=r&sig=a%2Fb%3D | a%2Fb%3D
+			https://b.s3.amazonaws.com/f.csv?X-Amz-SignedHeaders=host&X-Amz-Signature=0af1 | 0af1
+			https://storage.googleapis.com/b/f.csv?X-Goog-Signature=0af1&x=1 | 0af1
+			GET "https://maps.example.com/x?key=AIzaSy&q=5": 400 | AIzaSy
+			AccountName=a;AccountKey=0af1==;EndpointSuffix=x | 0af1==
+			Endpoint=sb://a/;SharedAccessKeyName=Root;SharedAccessKey=0af1= | 0af1=
+			""")
+	void hidesKeysInLinksAndConnectionStrings(String text, String secret) {
+		assertThat(this.masker.maskText(text, List.of())).isEqualTo(text.replace(secret, "******"));
+	}
+
+	@ParameterizedTest
 	@ValueSource(strings = { "duplicate key: 5", "Payment 31200 has no IBAN", "http://host:8080/a@b", "http://host:8080?to=a@b",
 			"jdbc:postgresql://a:5432,b:5432/x?user=me@corp", "class com.acme.eyJob.Step.run",
-			"Duplicate entry 'x' for key 'PRIMARY'", "token expired" })
+			"Duplicate entry 'x' for key 'PRIMARY'", "token expired", "Row 5: key=7", "jdbc:oracle:thin:@//db:1521/x?user=a@b",
+			"https://example.com/a?signed=1&author=b", "401: Authorization header is missing" })
 	void keepsUsefulText(String text) {
 		assertThat(this.masker.maskText(text, List.of())).isEqualTo(text);
 	}
@@ -64,13 +106,16 @@ class SecretMaskerTests {
 	void hidesKnownValuesButNotVeryShortOnes() {
 		assertThat(this.masker.maskText("user s3cr3t$1 rejected 12 times", List.of("s3cr3t$1", "12")))
 			.isEqualTo("user ****** rejected 12 times");
+		assertThat(this.masker.maskText("user abcd-1234 rejected", List.of("abcd", "abcd-1234")))
+			.isEqualTo("user ****** rejected");
 		assertThat(this.masker.maskText(null, List.of())).isNull();
 	}
 
 	@Test
 	void longTextsDoNotSlowItDown() {
 		for (String part : List.of("password", "://", "a", "token = ", "://a:", "\"", "bearer ", "eyJ", "eyJaaaaa.",
-				"authorization: ", "cookie=a; ", ";", "://a:b/")) {
+				"authorization: ", "cookie=a; ", ";", "://a:b/", "://a:b@", "jdbc:oracle:a:b/c@", "&a-key", "?key=",
+				"password=\"\\", "\\\"", "authorization: a b=\"c\", ", "authorization: a b=\"", "authorization:a")) {
 			assertTimeoutPreemptively(Duration.ofSeconds(2),
 					() -> assertThatNoException().isThrownBy(() -> this.masker.maskText(part.repeat(2500), List.of())));
 		}
