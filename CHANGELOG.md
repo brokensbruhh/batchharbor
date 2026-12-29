@@ -17,6 +17,7 @@
 - One execution with a status that Spring Batch does not have, for example a typo after a manual fix with SQL, no longer breaks every page of the console. It is shown as `Unknown`.
 - While the database does not answer, an open console adds one line per request to the log, not a stack trace of more than 80 lines. The API answers 503 instead of 500.
 - BatchHarbor stays off if Spring Batch keeps jobs in memory or in MongoDB, and the log says how to change that. The console used to open and show nothing but errors.
+- If a class of the application extends `JdbcDefaultBatchConfiguration`, BatchHarbor takes the database and the table prefix from it. Without that it read the `BATCH_*` tables, or did not start with two `DataSource` beans.
 
 ## [0.2.3] - 2026-12-27
 

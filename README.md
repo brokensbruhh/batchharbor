@@ -189,11 +189,11 @@ If all connections of the pool are in use, it answers in half a second with the 
 | `cleanup.retention` | `30d` | Retention period after last heartbeat / completion |
 | `masking.additional-keys` | `[]` | Extra parameter name substrings to mask |
 
-BatchHarbor keeps its tables in the database of Spring Batch. It uses the `DataSource` and the table prefix from `@EnableJdbcJobRepository` if that annotation is present, otherwise the bean with `@BatchDataSource` or the main `DataSource`, and `spring.batch.jdbc.table-prefix`.
+BatchHarbor keeps its tables in the database of Spring Batch. It takes the `DataSource` and the table prefix from `@EnableJdbcJobRepository` or from your subclass of `JdbcDefaultBatchConfiguration`. If you have neither, it uses the bean with `@BatchDataSource` or the main `DataSource`, and `spring.batch.jdbc.table-prefix`.
 
 Its tables get the same schema and prefix: with `ORDERS.BATCH_` they are `ORDERS.BATCHHARBOR_NODE` and so on. So several applications can share one database, each with its own prefix. If you create the tables with the script, put your prefix there too. Leave the schema out of the index names (`BATCHHARBOR_IX_...`), the database does not accept it there.
 
-Spring Batch 6 keeps jobs in memory if the application has `@EnableBatchProcessing` without `@EnableJdbcJobRepository`, or extends `DefaultBatchConfiguration`. BatchHarbor has nothing to read then, so it stays off and says so in the log. The same goes for MongoDB. To keep jobs in the database, add `@EnableJdbcJobRepository`, extend `JdbcDefaultBatchConfiguration`, or leave the configuration to Spring Boot.
+Spring Batch 6 keeps jobs in memory if the application has `@EnableBatchProcessing` without `@EnableJdbcJobRepository`, or extends `DefaultBatchConfiguration`. BatchHarbor has nothing to read then, so it stays off and says so in the log. The same goes for MongoDB. To keep jobs in the database, add `@EnableJdbcJobRepository` to the same class, extend `JdbcDefaultBatchConfiguration`, or leave the configuration to Spring Boot.
 
 ## Development
 

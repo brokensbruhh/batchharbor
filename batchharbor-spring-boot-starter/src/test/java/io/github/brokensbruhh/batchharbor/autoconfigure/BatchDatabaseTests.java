@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
 import org.springframework.batch.core.configuration.annotation.EnableJdbcJobRepository;
+import org.springframework.batch.core.configuration.support.JdbcDefaultBatchConfiguration;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -53,6 +54,26 @@ class BatchDatabaseTests {
 		assertThat(found.ownTables().node()).isEqualTo("APP_BATCHHARBOR_NODE");
 	}
 
+	/** Then Spring Boot creates the repository, and it does not read the annotation. */
+	@Test
+	void ignoresTheAnnotationWithoutEnableBatchProcessing() {
+		this.beans.registerSingleton("application", new HalfAnnotatedApplication());
+		assertThat(find().tables().jobExecution()).isEqualTo("BOOT_JOB_EXECUTION");
+	}
+
+	/** Then Spring Boot does not configure Spring Batch, and its settings mean nothing. */
+	@Test
+	void asksTheConfigurationOfTheApplication() {
+		DataSource batch = add("batchDatabase");
+		this.beans.registerSingleton("application", new OwnConfiguration(batch));
+
+		BatchDatabase found = find();
+
+		assertThat(found.dataSource()).isSameAs(batch);
+		assertThat(found.tables().jobExecution()).isEqualTo("OWN_JOB_EXECUTION");
+		assertThat(found.ownTables().node()).isEqualTo("OWN_BATCHHARBOR_NODE");
+	}
+
 	@Test
 	void otherwiseUsesTheSettingsOfSpringBoot() {
 		assertThat(find().dataSource()).isSameAs(this.business);
@@ -88,9 +109,34 @@ class BatchDatabaseTests {
 			.withMessageContaining("@BatchDataSource");
 	}
 
+	private static final class OwnConfiguration extends JdbcDefaultBatchConfiguration {
+
+		private final DataSource dataSource;
+
+		OwnConfiguration(DataSource dataSource) {
+			this.dataSource = dataSource;
+		}
+
+		@Override
+		protected DataSource getDataSource() {
+			return this.dataSource;
+		}
+
+		@Override
+		protected String getTablePrefix() {
+			return "OWN_";
+		}
+
+	}
+
 	@EnableBatchProcessing
 	@EnableJdbcJobRepository(dataSourceRef = "batchDatabase", tablePrefix = "${prefix}")
 	private static final class AnnotatedApplication {
+
+	}
+
+	@EnableJdbcJobRepository(tablePrefix = "IGNORED_")
+	private static final class HalfAnnotatedApplication {
 
 	}
 
