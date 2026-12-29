@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ForbiddenError, get, SignedOutError, type Session } from './api'
 import { formatZone } from './format'
 import { ListPage } from './ListPage'
@@ -9,17 +9,28 @@ import { RunPage } from './RunPage'
 import { usePolling } from './usePolling'
 
 export function App() {
-  const route = parseRoute(useHash())
+  const hash = useHash()
+  const route = parseRoute(hash)
   const session = usePolling('session', 0, (signal) => get<Session>('session', signal), 300_000)
   const live = useLive()
   const clock = useTicking()
-  const place = route.page === 'run' ? route.id : route.page
+  // Changing the filters does not lead to another page.
+  const place = route.page === 'list' ? 'list' : hash
   useEffect(() => {
     // The browser keeps the position for Back, but a page that has just been opened starts at its top.
     if (route.page !== 'list') {
       document.documentElement.scrollTop = 0
     }
   }, [place, route.page])
+  const main = useRef<HTMLElement>(null)
+  const lastPlace = useRef(place)
+  useEffect(() => {
+    // The clicked link is gone with its page. Without the focus a screen reader would say nothing.
+    if (lastPlace.current !== place) {
+      lastPlace.current = place
+      main.current!.focus({ preventScroll: true })
+    }
+  }, [place])
   return (
     <>
       <header>
@@ -37,7 +48,7 @@ export function App() {
         {session.data?.user && <span className="user">{session.data.user}</span>}
         <Connection error={live.error} loaded={live.dashboard !== null} />
       </header>
-      <main>
+      <main ref={main} tabIndex={-1} aria-label={nameOf(route)}>
         {live.error instanceof ForbiddenError ? (
           <div className="empty" role="alert">
             <h2>You cannot view this console</h2>
@@ -50,6 +61,17 @@ export function App() {
       <footer>Times are in your time zone, {formatZone(clock)}</footer>
     </>
   )
+}
+
+function nameOf(route: Route): string {
+  switch (route.page) {
+    case 'run':
+      return 'Run ' + route.id
+    case 'log':
+      return 'Action log'
+    case 'list':
+      return 'Executions'
+  }
 }
 
 function Page({ route, live, now, denial }: { route: Route; live: Live; now: number; denial: string | null }) {

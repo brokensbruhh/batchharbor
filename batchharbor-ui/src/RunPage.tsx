@@ -110,7 +110,9 @@ export function RunPage({ id, live, now, denial }: RunPageProps) {
             {execution.jobName} <span className="muted">#{id}</span>
           </h2>
           <p>
-            <StateLabel state={execution.state} />
+            <span role="status">
+              <StateLabel state={execution.state} />
+            </span>
             {attemptCount > 1 && (
               <span>
                 Attempt {attempt} of {attemptCount}

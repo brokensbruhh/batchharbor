@@ -47,7 +47,11 @@ export function ActionBar({ execution, decisions, denial, onDone }: ActionBarPro
   const sorted = ORDER.flatMap((type) => decisions.find((it) => it.type === type) ?? [])
   const main = sorted.find((it) => it.allowed && it.type !== 'ABANDON')
   const choose = (decision: ActionDecision) => {
-    menu.current!.open = false
+    if (menu.current!.open) {
+      menu.current!.open = false
+      // The dialog gives the focus back to where it was, and a button of a closed menu cannot take it.
+      menu.current!.querySelector('summary')!.focus()
+    }
     setChosen(decision)
   }
   return (
@@ -189,23 +193,27 @@ function ActionDialog({ execution, decision, onClose, onDone }: ActionDialogProp
   }
 
   return (
-    <dialog ref={dialog} onClose={onClose} aria-labelledby="action-title">
+    <dialog ref={dialog} onClose={onClose} aria-labelledby="action-title" aria-describedby="action-text">
       <form onSubmit={(event) => void submit(event)}>
         <h2 id="action-title">
           {label} {execution.jobName} #{execution.id}?
         </h2>
-        <p>{CONSEQUENCES[decision.type]}</p>
-        {decision.note && <p>{decision.note}</p>}
+        <div id="action-text">
+          <p>{CONSEQUENCES[decision.type]}</p>
+          {decision.note && <p>{decision.note}</p>}
+          {warning && (
+            <p className="warning" role={newWarning ? 'alert' : undefined}>
+              {warning}
+            </p>
+          )}
+        </div>
         {warning && (
-          <>
-            <p className="warning">{warning}</p>
-            <label>
-              <span>
-                Type <b>{execution.jobName}</b> to confirm
-              </span>
-              <input value={confirmation} autoComplete="off" spellCheck={false} onChange={(event) => setTyped({ text: event.target.value, warning })} />
-            </label>
-          </>
+          <label>
+            <span>
+              Type <b>{execution.jobName}</b> to confirm
+            </span>
+            <input value={confirmation} autoComplete="off" spellCheck={false} onChange={(event) => setTyped({ text: event.target.value, warning })} />
+          </label>
         )}
         <label>
           <span>Reason for the action log, optional</span>

@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import type { Execution, ExecutionState } from './api'
 import { durationOf, formatDuration, formatFull, formatStart, silentSince, STATE_LABELS } from './format'
 import { runHash } from './route'
@@ -30,11 +31,12 @@ interface ExecutionTableProps {
   now: number
   /** The execution that is open now. */
   currentId?: number
+  ref?: Ref<HTMLTableElement>
 }
 
-export function ExecutionTable({ caption, executions, now, currentId }: ExecutionTableProps) {
+export function ExecutionTable({ caption, executions, now, currentId, ref }: ExecutionTableProps) {
   return (
-    <table className="runs">
+    <table className="runs" ref={ref} tabIndex={-1}>
       <caption>{caption}</caption>
       <thead>
         <tr>

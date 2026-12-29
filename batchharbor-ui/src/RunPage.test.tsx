@@ -227,6 +227,16 @@ it('tells what broke, where and why', async () => {
   expect(screen.queryByRole('table', { name: 'Attempts' })).toBeNull()
 })
 
+it('says 0 ms for a very short step and nothing for a step without an end', async () => {
+  runs[6] = failedImport({
+    steps: [step('checkFile', { endedAt: START, durationMs: 0 }), step('lost', { status: 'STARTED', endedAt: null, durationMs: null })],
+  })
+  render(<App />)
+  const table = await screen.findByRole('table', { name: 'Steps' })
+  const took = within(table).getAllByRole('row').slice(1).map((it) => cells(it)[2])
+  expect(took).toEqual(['0 ms', ''])
+})
+
 it('restarts and opens the new attempt', async () => {
   const user = userEvent.setup()
   answers = [() => json(action())]
@@ -359,16 +369,25 @@ it('does not claim that a forbidden action may have been done', async () => {
   expect(sent).toEqual([])
 })
 
+it('puts the focus on the menu, where the browser returns it after the dialog', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  await user.click(await screen.findByText('More actions'))
+  await user.click(screen.getByRole('button', { name: 'Abandon' }))
+  expect(document.activeElement).toBe(screen.getByText('More actions'))
+})
+
 it('asks to confirm again when the risk changes', async () => {
   const user = userEvent.setup()
   answers = [() => json({ detail: 'Its node is alive.', code: 'confirmation-required' }, 409)]
   render(<App />)
   await user.click(await screen.findByText('More actions'))
   await user.click(screen.getByRole('button', { name: 'Abandon' }))
-  const dialog = within(screen.getByRole('dialog'))
+  const dialog = within(screen.getByRole('dialog', { description: /never run again/ }))
+  expect(dialog.queryByRole('alert')).toBeNull()
   await user.type(dialog.getByLabelText('Type importPayments to confirm'), 'importPayments')
   await user.click(dialog.getByRole('button', { name: 'Abandon' }))
-  expect(await dialog.findByText('Its node is alive.')).toBeTruthy()
+  expect((await dialog.findByRole('alert')).textContent).toBe('Its node is alive.')
   expect(dialog.getByLabelText<HTMLInputElement>('Type importPayments to confirm').value).toBe('')
   await waitFor(() => expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Abandon' }).disabled).toBe(true))
 })
@@ -502,7 +521,7 @@ it('refetches a run when the live stream changes it or adds an attempt for its i
   })
   await waitFor(() => expect(requests.filter((it) => it === '/api/executions/6').length).toBe(2))
   expect(requests.filter((it) => it === '/api/audit?size=50&execution=6').length).toBe(2)
-  expect(screen.getByText('Abandoned')).toBeTruthy()
+  expect(screen.getAllByRole('status')[0]!.textContent, 'a screen reader tells the new state').toBe('Abandoned')
 
   const retry = execution(9, { instanceId: 1, state: 'RUNNING', endedAt: null })
   runs[6] = failedImport({ execution: abandoned, attempts: [retry, abandoned], attemptCount: 2 })

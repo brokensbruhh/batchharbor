@@ -81,6 +81,8 @@ function api(url: string): Response {
       )
     case '/api/dashboard':
       return json(update())
+    case '/api/audit':
+      return json({ items: [], jobNames: {}, nextCursor: null })
     default: {
       const state = searchParams.get('state')
       const job = searchParams.get('job')
@@ -93,6 +95,8 @@ function api(url: string): Response {
 }
 
 beforeEach(() => {
+  // jsdom has no layout, so it cannot scroll.
+  Element.prototype.scrollIntoView = vi.fn()
   location.hash = ''
   answer = null
   requests = []
@@ -141,6 +145,14 @@ it('says which time zone the times are in', () => {
   expect(screen.getByRole('contentinfo').textContent).toMatch(/^Times are in your time zone, [A-Z]+/)
 })
 
+it('moves the focus to a new page, so that a screen reader names it', async () => {
+  const user = userEvent.setup()
+  render(<App />)
+  expect(document.activeElement).toBe(document.body)
+  await user.click(screen.getByRole('link', { name: 'Action log' }))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main', { name: 'Action log' })))
+})
+
 it('filters by state and job and keeps the filters in the address', async () => {
   const user = userEvent.setup()
   render(<App />)
@@ -166,8 +178,26 @@ it('goes to earlier executions and back', async () => {
   await user.click(await screen.findByRole('button', { name: 'Show earlier' }))
   const table = await screen.findByRole('table', { name: 'Earlier executions' })
   expect(within(table).getAllByRole('rowheader')).toHaveLength(10)
+  expect(document.activeElement).toBe(table)
   await user.click(screen.getByRole('button', { name: 'Back to newest' }))
-  expect(within(await screen.findByRole('table', { name: 'Executions' })).getAllByRole('rowheader')).toHaveLength(50)
+  const newest = await screen.findByRole('table', { name: 'Executions' })
+  expect(within(newest).getAllByRole('rowheader')).toHaveLength(50)
+  expect(document.activeElement).toBe(newest)
+  expect(vi.mocked(newest.scrollIntoView).mock.contexts, 'both start at the top').toEqual([table, newest])
+})
+
+it('leaves the focus on a filter if the page before it did not load', async () => {
+  history = Array.from({ length: 60 }, (_, i) => run(60 - i, 'cleanup'))
+  const user = userEvent.setup()
+  render(<App />)
+  answer = (path) => (path.startsWith('api/executions') ? json({ detail: 'The database is down' }, 503) : api(path))
+  await user.click(await screen.findByRole('button', { name: 'Show earlier' }))
+  await screen.findByRole('alert')
+  answer = null
+  const job = screen.getByLabelText('Job')
+  await user.selectOptions(job, 'cleanup')
+  await screen.findByRole('table', { name: 'Executions' })
+  expect(document.activeElement).toBe(job)
 })
 
 it('shows a change at once and asks for nothing', async () => {
