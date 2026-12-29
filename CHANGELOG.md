@@ -9,6 +9,8 @@
 - An error no longer loses the word after a hidden `Authorization` header. The console showed `Authorization: Token abc rejected` as `Authorization: ******`, without `rejected`.
 - After Recover the steps that ended before the crash keep their time. It could become shorter or turn into `0 ms`, because it was cut at the last heartbeat of the node.
 - After Recover the step that was running at the moment of the crash no longer shows `0 ms` if nobody knows how long it worked.
+- When all connections of the pool are in use, the heartbeat opens one connection of its own. It used to open two in a row, and the second one had to be ready within the pool's `connection-timeout`. With a short timeout and a slow connection a live node could look dead.
+- HikariCP no longer warns about `idleTimeout` at every such heartbeat.
 
 ## [0.3.0] - 2026-12-29
 
