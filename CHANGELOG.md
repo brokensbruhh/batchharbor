@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- An error no longer loses the word after a hidden `Authorization` header. The console showed `Authorization: Token abc rejected` as `Authorization: ******`, without `rejected`.
+
 ## [0.3.0] - 2026-12-29
 
 ### Upgrading from 0.2.3

@@ -53,12 +53,14 @@ class SecretMaskerTests {
 			private_key: abc, privateKey='a b'           | private_key: ******, privateKey=******
 			""")
 	void hidesSecretsInText(String text, String expected) {
-		assertThat(this.masker.maskText(text, List.of())).isEqualTo(expected);
+		assertMasked(text, expected);
 	}
 
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
-			Authorization: Token sk_live_1 rejected                    | Authorization: ****** rejected
+			Authorization: Token sk_live_1 rejected                    | Authorization: ****** ****** rejected
+			Authorization: id=ann, sig=0af1 rejected                   | Authorization: ****** ****** rejected
+			Authorization: ****** sk_live_1 saved by 0.2.3             | Authorization: ****** ****** saved by 0.2.3
 			{"authorization": "ApiKey YWJj=", "id": 5}                 | {"authorization": "******", "id": 5}
 			[Authorization:"ApiKey YWJj=", Accept:"*/*"]               | [Authorization:"******", Accept:"*/*"]
 			curl -H 'Proxy-Authorization: Custom abc' http://a         | curl -H 'Proxy-Authorization: ******' http://a
@@ -70,13 +72,20 @@ class SecretMaskerTests {
 			Payment{authorization=834512, amount=10, status=DECLINED}  | Payment{authorization=******, amount=10, status=DECLINED}
 			""")
 	void hidesTheWholeAuthorizationHeader(String text, String expected) {
-		assertThat(this.masker.maskText(text, List.of())).isEqualTo(expected);
+		assertMasked(text, expected);
+	}
+
+	/** An error is masked when it is saved and again when it is shown. */
+	private void assertMasked(String text, String expected) {
+		String saved = this.masker.maskText(text, List.of());
+		assertThat(saved).isEqualTo(expected);
+		assertThat(this.masker.maskText(saved, List.of())).isEqualTo(expected);
 	}
 
 	@Test
 	void hidesOnlyTheLineOfTheHeader() {
-		assertThat(this.masker.maskText("Authorization: abc\nAccept: json\nAuthorization:\nHost: a", List.of()))
-			.isEqualTo("Authorization: ******\nAccept: json\nAuthorization:\nHost: a");
+		assertMasked("Authorization: abc\nAccept: json\nAuthorization:\nHost: a",
+				"Authorization: ******\nAccept: json\nAuthorization:\nHost: a");
 	}
 
 	/** Jobs often read a file by a link that works for a few hours. */
@@ -90,7 +99,7 @@ class SecretMaskerTests {
 			Endpoint=sb://a/;SharedAccessKeyName=Root;SharedAccessKey=0af1= | 0af1=
 			""")
 	void hidesKeysInLinksAndConnectionStrings(String text, String secret) {
-		assertThat(this.masker.maskText(text, List.of())).isEqualTo(text.replace(secret, "******"));
+		assertMasked(text, text.replace(secret, "******"));
 	}
 
 	@ParameterizedTest
