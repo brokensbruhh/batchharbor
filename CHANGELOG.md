@@ -2,15 +2,19 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
+Nothing to do when updating from 0.3.0: the tables and the settings are the same.
+
 ### Security
 - If one line of an error has both `Authorization` and `Proxy-Authorization`, masking hides both keys. The second one could stay visible.
 
 ### Fixed
+- When all connections of the pool are in use, the heartbeat opens one connection of its own. It used to open two in a row, and the second one had to be ready within the pool's `connection-timeout`. With a short timeout and a slow connection a live node could look dead, and the console offered to recover its job.
+- HikariCP no longer warns about `idleTimeout` at every such heartbeat.
 - An error no longer loses the word after a hidden `Authorization` header. The console showed `Authorization: Token abc rejected` as `Authorization: ******`, without `rejected`.
 - After Recover the steps that ended before the crash keep their time. It could become shorter or turn into `0 ms`, because it was cut at the last heartbeat of the node.
 - After Recover the step that was running at the moment of the crash no longer shows `0 ms` if nobody knows how long it worked.
-- When all connections of the pool are in use, the heartbeat opens one connection of its own. It used to open two in a row, and the second one had to be ready within the pool's `connection-timeout`. With a short timeout and a slow connection a live node could look dead.
-- HikariCP no longer warns about `idleTimeout` at every such heartbeat.
 
 ## [0.3.0] - 2026-12-29
 
@@ -147,7 +151,8 @@ Initial release:
 - `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
 - `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.
 
-[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.1...v0.2.2
