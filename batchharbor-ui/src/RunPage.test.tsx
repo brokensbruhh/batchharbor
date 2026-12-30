@@ -521,9 +521,12 @@ it('shows thousands of partitions in pages, the failed ones first', async () => 
   expect(names().slice(0, 3)).toEqual(['1101', '1', '2'])
 
   await user.click(screen.getByRole('button', { name: 'Show 500 more of 700' }))
-  await user.click(screen.getByRole('button', { name: 'Show 200 more' }))
+  const last = screen.getByRole('button', { name: 'Show 200 more' })
+  expect(document.activeElement).toBe(last)
+  await user.click(last)
   expect(names()).toHaveLength(1200)
   expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull()
+  expect(document.activeElement!.textContent, 'the button is gone, so the focus goes to the first new row').toBe('1000')
   // A slow machine draws so many rows for longer than the usual 5 seconds.
 }, 20_000)
 
