@@ -169,6 +169,7 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
 		NodeRepository nodes = mock(NodeRepository.class);
 		given(queries.countStuck()).willThrow(new IllegalStateException("db down"));
+		given(nodes.countLiveNodes(any())).willThrow(new IllegalStateException("db down"));
 
 		SimpleMeterRegistry registry = new SimpleMeterRegistry();
 		BatchHarborMetrics metrics = new BatchHarborMetrics(queries, nodes, null, mock(NodeHeartbeat.class));
