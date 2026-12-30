@@ -286,6 +286,21 @@ it('waits for an action that takes long', async () => {
   expect(await screen.findByRole('heading', { name: 'importPayments #9' }, { timeout: 3000 })).toBeTruthy()
 })
 
+it('stops waiting for an action when the dialog is closed', async () => {
+  const user = userEvent.setup()
+  answers = [() => json(action({ status: 'IN_PROGRESS', newExecutionId: null }), 202)]
+  log = [action()]
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'Restart' }))
+  const dialog = within(screen.getByRole('dialog'))
+  await user.click(dialog.getByRole('button', { name: 'Restart' }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  await user.click(dialog.getByRole('button', { name: 'Close' }))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1200)))
+  expect(requests.filter((it) => it.startsWith('/api/actions/'))).toEqual([])
+  expect(location.hash).toBe('#/run/6')
+})
+
 it('names the steps that start again, and there is nothing to type', async () => {
   const user = userEvent.setup()
   const note = 'These steps have no saved position and will repeat all their work, including what is already done: savePayments.'
@@ -391,10 +406,13 @@ it('asks to confirm again when the risk changes', async () => {
   await user.click(await screen.findByText('More actions'))
   await user.click(screen.getByRole('button', { name: 'Abandon' }))
   const dialog = within(screen.getByRole('dialog', { description: /never run again/ }))
+  const former = dialog.getByText(/never run again/)
   expect(dialog.queryByRole('alert')).toBeNull()
   await user.type(dialog.getByLabelText('Type importPayments to confirm'), 'importPayments')
   await user.click(dialog.getByRole('button', { name: 'Abandon' }))
-  expect((await dialog.findByRole('alert')).textContent).toBe('Its node is alive.')
+  const alert = await dialog.findByRole('alert')
+  expect(alert.textContent).toBe('Its node is alive.')
+  expect(alert, 'a screen reader notices only a new element').not.toBe(former)
   expect(dialog.getByLabelText<HTMLInputElement>('Type importPayments to confirm').value).toBe('')
   await waitFor(() => expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Abandon' }).disabled).toBe(true))
 })
