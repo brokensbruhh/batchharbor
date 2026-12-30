@@ -29,6 +29,9 @@
 - After the last click on `Show more` the keyboard focus goes to the first new partition. It used to be lost together with the button.
 - On a phone the table of steps has no gap in place of an unknown duration.
 
+### Changed
+- The JARs contain the license: `META-INF/LICENSE.txt`.
+
 ## [0.3.1] - 2026-12-30
 
 Nothing to do when updating from 0.3.0: the tables and the settings are the same.

@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml/badge.svg)](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.brokensbruhh/batchharbor-spring-boot-starter)](https://central.sonatype.com/artifact/io.github.brokensbruhh/batchharbor-spring-boot-starter)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.txt)
 
 [In English](README.md)
 
@@ -130,4 +130,4 @@ max(batchharbor_executions_stuck) > 0
 
 ## Лицензия
 
-[Apache 2.0](LICENSE). Независимый проект, не связан с командой Spring.
+[Apache 2.0](LICENSE.txt). Независимый проект, не связан с командой Spring.

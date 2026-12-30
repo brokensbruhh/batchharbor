@@ -4,7 +4,7 @@ Web console for Spring Batch: inspect failed steps, detect stuck runs, and resta
 
 [![CI](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml/badge.svg)](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.brokensbruhh/batchharbor-spring-boot-starter)](https://central.sonatype.com/artifact/io.github.brokensbruhh/batchharbor-spring-boot-starter)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.txt)
 
 [По-русски](README.ru.md)
 
@@ -226,4 +226,4 @@ Planned next: launching jobs with parameters, duration trends, failure webhooks.
 
 ## License
 
-[Apache 2.0](LICENSE). Independent project, not affiliated with the Spring team.
+[Apache 2.0](LICENSE.txt). Independent project, not affiliated with the Spring team.
