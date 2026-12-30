@@ -27,12 +27,15 @@ import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.servlet.function.ServerResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
@@ -295,6 +298,19 @@ class LiveFeedTests {
 		this.feed.connect(late);
 		await().until(() -> late.closed);
 		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.stream());
+	}
+
+	/** The browser may leave while the stream is being opened. */
+	@Test
+	void doesNotReadForARequestThatEndedAtOnce() throws Exception {
+		ServerResponse.SseBuilder sse = mock(ServerResponse.SseBuilder.class);
+		given(sse.onComplete(any())).willAnswer((call) -> {
+			call.getArgument(0, Runnable.class).run();
+			return sse;
+		});
+		this.feed.open(sse);
+		Thread.sleep(300);
+		assertThat(this.reads).hasValue(0);
 	}
 
 	@ParameterizedTest

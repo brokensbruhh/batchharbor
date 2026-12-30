@@ -158,18 +158,8 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		try {
 			// The timeout is only a safety net, streams end earlier.
 			sseResponse = ServerResponse.sse((sse) -> {
-				Client client = new Client(new SseConnection(sse));
 				handedOff.set(true);
-				try {
-					sse.onComplete(client::requestEnded);
-					sse.onTimeout(client::close);
-					sse.onError((ex) -> client.requestEnded());
-					attach(client);
-				}
-				catch (Throwable ex) {
-					client.requestEnded();
-					throw ex;
-				}
+				open(sse);
 			}, this.timing.maxAge().multipliedBy(2));
 		}
 		catch (Throwable ex) {
@@ -179,6 +169,22 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 			throw ex;
 		}
 		return new ReservedStreamResponse(sseResponse, handedOff);
+	}
+
+	void open(ServerResponse.SseBuilder sse) {
+		Client client = new Client(new SseConnection(sse));
+		// Before the callbacks: they remove the client if the request ends at once.
+		this.clients.add(client);
+		try {
+			sse.onComplete(client::requestEnded);
+			sse.onTimeout(client::close);
+			sse.onError((ex) -> client.requestEnded());
+			attach(client);
+		}
+		catch (Throwable ex) {
+			client.requestEnded();
+			throw ex;
+		}
 	}
 
 	/** Returns the current shared snapshot for polling fallback clients. */
@@ -227,11 +233,13 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 			}
 			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Live updates are not available now");
 		}
-		return attach(new Client(connection));
+		Client client = new Client(connection);
+		this.clients.add(client);
+		attach(client);
+		return client;
 	}
 
-	private Client attach(Client client) {
-		this.clients.add(client);
+	private void attach(Client client) {
 		try {
 			this.poller.execute(() -> {
 				if (this.polling) {
@@ -248,7 +256,6 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		if (this.stopped) {
 			client.close();
 		}
-		return client;
 	}
 
 	private boolean tryReserveSlot() {
