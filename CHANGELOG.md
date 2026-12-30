@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Security
+- An action is accepted only if the `Sec-Fetch-Site` header is missing or says that the request comes from the same origin. Only the exact values `cross-site` and `same-site` used to be rejected.
+
 ### Fixed
 - On MySQL the filter by a frequent job no longer reads and sorts all its executions. With 1,000,000 executions in the database it took 3.6 s, now 3 ms.
 - On PostgreSQL the filter by a rare or unknown job no longer reads the whole history: 370 ms -> 3 ms on the same amount of data, or 40 ms without the optional indexes.

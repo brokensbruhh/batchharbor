@@ -17,7 +17,7 @@ BatchHarbor runs inside a host Spring Boot application that may customize global
 
 An action needs the `Idempotency-Key` header, and a page of another site can send it only if CORS allows that. But some applications turn CSRF protection off and open CORS for every site, cookies included. Then any page could restart jobs on behalf of an operator who has opened it.
 
-So an action is also rejected if the `Sec-Fetch-Site` header is `cross-site` or `same-site`. Browsers send this header over HTTPS and to localhost, and a page cannot change it. Comparing `Origin` with the address of the server would work over plain HTTP too, but behind a proxy these are often different.
+So an action is also rejected if the `Sec-Fetch-Site` header is anything but `same-origin` or `none`. Browsers send this header over HTTPS and to localhost, and a page cannot change it. Comparing `Origin` with the address of the server would work over plain HTTP too, but behind a proxy these are often different.
 
 ## Secret masking
 

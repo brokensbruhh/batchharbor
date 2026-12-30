@@ -54,7 +54,7 @@ class OpenSecurityConsoleTests extends AbstractConsoleTests {
 
 	/** An operator has signed in and opened a page of another site in the same browser. */
 	@ParameterizedTest
-	@ValueSource(strings = { "cross-site", "same-site" })
+	@ValueSource(strings = { "cross-site", "same-site", "Cross-Site", "same-origin, cross-site" })
 	void actionsFromOtherSitesAreRejected(String site) throws Exception {
 		ConsoleClient operator = this.anonymous.as("operator");
 		long failed = run(this.leaking,
