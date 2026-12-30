@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -17,16 +18,24 @@ import io.github.brokensbruhh.batchharbor.query.ExecutionState;
 import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
 import io.github.brokensbruhh.batchharbor.query.Page;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.mock;
 
 class LiveFeedTests {
 
@@ -45,13 +54,23 @@ class LiveFeedTests {
 	}
 
 	private LiveFeed feed(Duration idle, Duration maxAge, int maxClients) {
+		return feed(new LiveFeed.Timing(Duration.ofMillis(50), idle, maxAge, LONG), maxClients);
+	}
+
+	private LiveFeed feed(LiveFeed.Timing timing, int maxClients) {
 		return new LiveFeed(() -> {
 			this.reads.incrementAndGet();
 			if (this.databaseIsDown) {
 				throw new IllegalStateException("connection refused");
 			}
 			return this.dashboard;
-		}, Clock.systemUTC(), new LiveFeed.Timing(Duration.ofMillis(50), idle, maxAge), maxClients);
+		}, Clock.systemUTC(), timing, maxClients);
+	}
+
+	/** The feed rests nine times longer than a read takes, so the first one must not load the classes. */
+	@BeforeAll
+	static void loadClasses() {
+		JsonResponses.MAPPER.writeValueAsString(ApiModel.Dashboard.of(running(1, Duration.ZERO)));
 	}
 
 	@AfterEach
@@ -108,7 +127,7 @@ class LiveFeedTests {
 		awaitReads(2);
 		console.gone = true;
 		this.dashboard = running(2, Duration.ZERO);
-		awaitReads(1);
+		await().until(() -> this.feed.openStreams() == 0);
 		Thread.sleep(200);
 		int before = this.reads.get();
 		Thread.sleep(300);
@@ -138,6 +157,70 @@ class LiveFeedTests {
 	}
 
 	@Test
+	void aConsoleGetsDataWhileOthersDoNotRead() {
+		for (int i = 0; i < 50; i++) {
+			this.feed.connect(stuck());
+		}
+		Console console = new Console();
+		this.feed.connect(console);
+		await().untilAsserted(() -> assertThat(console.messages).hasSize(1));
+	}
+
+	@Test
+	void cutsOffAConsoleThatDoesNotRead() {
+		this.feed.destroy();
+		this.feed = feed(new LiveFeed.Timing(Duration.ofMillis(50), LONG, LONG, Duration.ofMillis(200)), 2);
+		this.feed.connect(stuck());
+		Console console = new Console();
+		this.feed.connect(console);
+		await().until(() -> this.feed.openStreams() == 1);
+		assertThat(console.closed).isFalse();
+	}
+
+	/** Not every server ends a write when its thread is interrupted. */
+	@Test
+	void consolesThatCannotBeCutOffDoNotDelayTheOthers() {
+		this.feed.destroy();
+		this.feed = feed(new LiveFeed.Timing(Duration.ofMillis(50), LONG, LONG, Duration.ofMillis(100)), 200);
+		List<Console> deaf = IntStream.range(0, 70).mapToObj((i) -> stuck()).toList();
+		deaf.forEach((it) -> {
+			it.deaf = true;
+			this.feed.connect(it);
+		});
+		Console console = new Console();
+		this.feed.connect(console);
+		await().until(() -> deaf.stream().allMatch((it) -> it.interrupted));
+
+		for (int i = 2; i <= 5; i++) {
+			this.dashboard = running(i, Duration.ZERO);
+			assertThat(this.feed.current().stale()).isFalse();
+			int expected = i;
+			await().untilAsserted(() -> assertThat(console.messages).hasSize(expected));
+		}
+
+		deaf.forEach((it) -> it.release.countDown());
+		await().until(() -> this.feed.openStreams() == 1);
+		assertThat(deaf).as("closed after the message they were stuck on")
+			.allSatisfy((it) -> assertThat(it.messages).hasSize(1));
+	}
+
+	@Test
+	void aClosedConsoleKeepsItsPlaceUntilItsThreadIsFree() {
+		this.feed.destroy();
+		this.feed = feed(LONG, LONG, 1);
+		Console slow = stuck();
+		LiveFeed.Client client = this.feed.connect(slow);
+		await().until(() -> slow.sending);
+		client.close();
+		assertThat(this.feed.openStreams()).isEqualTo(1);
+		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.connect(new Console()));
+
+		slow.release.countDown();
+		await().until(() -> this.feed.openStreams() == 0);
+		assertThat(slow.closed).isTrue();
+	}
+
+	@Test
 	void saysThatTheDatabaseIsDownAndThatItIsBack() {
 		Console console = new Console();
 		this.feed.connect(console);
@@ -160,7 +243,7 @@ class LiveFeedTests {
 		this.feed = new LiveFeed(() -> {
 			this.reads.incrementAndGet();
 			return this.dashboard;
-		}, Clock.systemUTC(), new LiveFeed.Timing(LONG, LONG, LONG));
+		}, Clock.systemUTC(), new LiveFeed.Timing(LONG, LONG, LONG, LONG));
 		this.feed.current();
 		assertThat(this.feed.jobs()).isEqualTo(this.dashboard.jobs());
 		assertThat(this.reads).as("the history is read once").hasValue(1);
@@ -214,6 +297,33 @@ class LiveFeedTests {
 		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.stream());
 	}
 
+	@ParameterizedTest
+	@ValueSource(classes = { IOException.class, IllegalStateException.class, StackOverflowError.class })
+	void aFailedSendEndsTheStream(Class<? extends Throwable> problem) throws Exception {
+		LiveFeed.Connection connection = mock(LiveFeed.Connection.class);
+		willThrow(problem).given(connection).send(anyString());
+		this.feed.connect(connection);
+		await().dontCatchUncaughtExceptions().until(() -> this.feed.openStreams() == 0);
+		then(connection).should().close();
+	}
+
+	@Test
+	void aConsoleIsClosedIfThereAreNoMoreThreads() {
+		Console first = stuck();
+		this.feed.connect(first);
+		await().until(() -> first.sending);
+		ThreadPoolExecutor senders = (ThreadPoolExecutor) ReflectionTestUtils.getField(this.feed, "senders");
+		senders.setThreadFactory((task) -> {
+			throw new OutOfMemoryError("unable to create native thread");
+		});
+		Console second = new Console();
+		this.feed.connect(second);
+		await().until(() -> second.closed);
+		assertThat(this.feed.openStreams()).isEqualTo(1);
+		first.release.countDown();
+		await().untilAsserted(() -> assertThat(first.messages).hasSize(1));
+	}
+
 	@Test
 	void rejectsClientsAboveLimitUntilOneLeaves() {
 		this.feed.destroy();
@@ -231,7 +341,7 @@ class LiveFeedTests {
 			.isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 
 		first.close();
-		assertThat(this.feed.openStreams()).isEqualTo(1);
+		await().until(() -> this.feed.openStreams() == 1);
 		this.feed.connect(new Console());
 		assertThat(this.feed.openStreams()).isEqualTo(2);
 
@@ -279,11 +389,23 @@ class LiveFeedTests {
 		assertThat(this.feed.openStreams()).isEqualTo(limit);
 	}
 
+	private static Console stuck() {
+		Console console = new Console();
+		console.release = new CountDownLatch(1);
+		return console;
+	}
+
 	private static final class Console implements LiveFeed.Connection {
 
 		private final List<String> messages = new CopyOnWriteArrayList<>();
 
 		private volatile CountDownLatch release = new CountDownLatch(0);
+
+		private volatile boolean sending;
+
+		private volatile boolean deaf;
+
+		private volatile boolean interrupted;
 
 		private volatile boolean gone;
 
@@ -291,11 +413,18 @@ class LiveFeedTests {
 
 		@Override
 		public void send(String message) throws IOException {
-			try {
-				this.release.await();
-			}
-			catch (InterruptedException ex) {
-				throw new IOException(ex);
+			this.sending = true;
+			while (this.release.getCount() > 0) {
+				if (!this.deaf && Thread.interrupted()) {
+					throw new IOException("Interrupted");
+				}
+				try {
+					this.release.await();
+				}
+				catch (InterruptedException ex) {
+					// Tomcat goes on in the same way.
+					this.interrupted = true;
+				}
 			}
 			if (this.gone) {
 				throw new IOException("Broken pipe");
