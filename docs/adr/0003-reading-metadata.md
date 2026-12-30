@@ -54,6 +54,41 @@ Screen time is measured from navigation to the first rendered table row (static 
 
 The slowest query is the distinct job list for the filter dropdown, which scans the execution history even with indexes.
 
+### One million executions (2026-12-30)
+
+Dataset: 1,000,000 job executions, 10,000,000 step executions, 3,000,000 parameters, 202 jobs. One job owns half of the history, one ran 22 times a year ago, the others ran about 2,500 times each. 2% of the executions failed, 5 are running and 10 are stuck.
+PostgreSQL 17 and MySQL 8.4 in Docker with the data in memory. Medians in milliseconds, 0.3.1 -> 0.3.2, with the optional indexes.
+
+| Query | PostgreSQL 17 | MySQL 8.4 |
+|---|---|---|
+| First page | 1.3 -> 1.4 | 1.4 -> 1.4 |
+| Job with half of the history | 1.4 -> 2.4 | 3597 -> 2.6 |
+| Job with 2,500 executions | 88 -> 28 | 20 -> 22 |
+| Job with 22 executions a year ago | 369 -> 2.5 | 1.2 -> 2.7 |
+| Unknown job | 361 -> 1.2 | 0.9 -> 1.4 |
+| Failed executions of the most frequent job | 81 -> 2.9 | 1.8 -> 4.4 |
+| One day 200 days ago | 50 -> 1.9 | 5.6 -> 1.9 |
+| Stopped filter | 83 -> 2.0 | 1.3 -> 1.6 |
+| Stuck filter | 1.1 -> 0.7 | 1.1 -> 1.1 |
+| Execution details | 2.8 -> 2.7 | 3.0 -> 2.8 |
+| State overview | 7.1 -> 2.5 | 11 -> 6.0 |
+| Shared snapshot, every 2 s | 19 -> 15 | 31 -> 22 |
+| Job list, at the start and every 5 min | 232 -> 222 | 1323 -> 1301 |
+| Cleanup after 200,000 deleted executions | 20,400 -> 1,200 | 78,600 -> 2,800 |
+
+What changed:
+
+- A page is found by ids first, the other columns are joined after `LIMIT`. A sort no longer carries the joined rows of the whole range.
+- A job with up to 1,000 instances is found by their ids. PostgreSQL cannot tell from the name that a job is rare and used to walk the whole primary key. For other jobs the history is read from the newest execution. MySQL needs `STRAIGHT_JOIN` for that, it may begin with half a million instances and sort them.
+- The overview counts finished executions without the node tables. Only `STARTING`, `STARTED`, `STOPPING` and `STOPPED` need a join. For the old query PostgreSQL sometimes read the whole `BATCHHARBOR_EXECUTION_NODE`, then it took 37 ms. The new one has two parts, so without the indexes it scans the table twice (59 -> 81 ms on PostgreSQL, 199 -> 308 ms on MySQL). The snapshot makes up for it: it reads the list of stuck executions only if the overview counted any.
+- Statuses and states are constants in the SQL. With parameters PostgreSQL switched to a generic plan after several calls on one connection, and the failed filter went from 4 to 85 ms.
+- If the job list does not fit into the 10 s query timeout, the snapshot shows the jobs of the newest 100,000 ids and tries the full scan again in 5 minutes. The scan has a time limit of its own, so slow counts do not cost the list of jobs.
+- The cleanup continues from the last id instead of searching from the beginning for every 1,000 rows.
+
+Indexes that did not help and were not added: `(CREATE_TIME, JOB_EXECUTION_ID)` on PostgreSQL (0.5 ms with and without it, 40% larger), `(JOB_NAME, JOB_INSTANCE_ID)` on PostgreSQL (the unique index on `JOB_NAME` and `JOB_KEY` is enough), `(JOB_INSTANCE_ID, JOB_NAME)` on MySQL (no difference).
+
+`QueryBenchmark` creates a similar history with `-Dbench.executions=1000000`.
+
 ## MySQL optimizer pitfall
 
 The first page initially took 270 ms on MySQL 8.4. `EXPLAIN ANALYZE` showed MySQL choosing a hash join against the small `BATCHHARBOR_NODE` table, losing primary-key order and filesorting the entire history. Adding the `/*+ NO_BNL() */` optimizer hint fixed it.

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- On MySQL the filter by a frequent job no longer reads and sorts all its executions. With 1,000,000 executions in the database it took 3.6 s, now 3 ms.
+- On PostgreSQL the filter by a rare or unknown job no longer reads the whole history: 370 ms -> 3 ms on the same amount of data, or 40 ms without the optional indexes.
+- If the list of jobs cannot be read in 10 seconds, the page shows the jobs of the newest executions and tries again in 5 minutes. It used to show an error and to repeat the same scan at once.
+- The daily cleanup of old records searches the table once. It used to start from the beginning for every 1,000 deleted rows: 79 s -> 3 s for 200,000 rows on MySQL.
+
 ## [0.3.1] - 2026-12-30
 
 Nothing to do when updating from 0.3.0: the tables and the settings are the same.
