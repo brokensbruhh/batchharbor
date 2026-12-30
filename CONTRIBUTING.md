@@ -13,7 +13,7 @@ For bigger changes, open an issue first before writing code.
 ## Building and testing
 
 ```shell
-# Full build, UI unit tests, and Java unit/integration tests
+# Full build, UI unit tests, and Java unit/integration tests. Fails if the test coverage drops
 ./mvnw verify
 
 # Fast Java-only iteration (skips npm rebuild)

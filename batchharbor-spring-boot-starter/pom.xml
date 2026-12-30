@@ -14,6 +14,11 @@
   <name>BatchHarbor Spring Boot Starter</name>
   <description>Adds the BatchHarbor console to a Spring Boot application</description>
 
+  <properties>
+    <coverage.lines>0.90</coverage.lines>
+    <coverage.branches>0.80</coverage.branches>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.github.brokensbruhh</groupId>
