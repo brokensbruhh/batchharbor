@@ -12,6 +12,7 @@
 - If the result of an action cannot be saved, BatchHarbor tries less and less often, from every 2 seconds to once a minute. After a minute the log explains why the execution is still locked. This was visible only at the `DEBUG` level.
 - After an outage of about a minute the live nodes no longer look dead for a few seconds. The heartbeat counted the outage only after it had tried both the pool and a direct connection.
 - The log warns if a heartbeat was so late that other nodes could consider this one dead.
+- The health check reads the database at most once every 2 seconds. Every request to `/actuator/health` used to count the stuck executions again.
 
 ## [0.3.1] - 2026-12-30
 

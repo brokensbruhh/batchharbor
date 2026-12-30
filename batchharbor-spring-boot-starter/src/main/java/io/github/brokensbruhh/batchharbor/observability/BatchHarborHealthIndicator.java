@@ -21,8 +21,8 @@ import org.springframework.jdbc.CannotGetJdbcConnectionException;
 public class BatchHarborHealthIndicator implements HealthIndicator, DisposableBean {
 
 	/** Kubernetes gives a probe one second by default. */
-	private static final CachedQuery.Timing TIMING = new CachedQuery.Timing(Duration.ZERO, Duration.ofMillis(500),
-			Duration.ofMinutes(1));
+	private static final CachedQuery.Timing DEFAULT_TIMING = new CachedQuery.Timing(Duration.ofSeconds(2),
+			Duration.ofMillis(500), Duration.ofMinutes(1));
 
 	private static final String UNAVAILABLE = "unavailable";
 
@@ -34,9 +34,14 @@ public class BatchHarborHealthIndicator implements HealthIndicator, DisposableBe
 
 	public BatchHarborHealthIndicator(NodeHeartbeat heartbeat, NodeRepository nodes, ExecutionQueryRepository queries,
 			Clock clock) {
+		this(heartbeat, nodes, queries, clock, DEFAULT_TIMING);
+	}
+
+	BatchHarborHealthIndicator(NodeHeartbeat heartbeat, NodeRepository nodes, ExecutionQueryRepository queries,
+			Clock clock, CachedQuery.Timing timing) {
 		this.heartbeat = heartbeat;
 		this.clock = clock;
-		this.counts = new CachedQuery<>("batchharbor-health", () -> count(nodes, queries, heartbeat), TIMING);
+		this.counts = new CachedQuery<>("batchharbor-health", () -> count(nodes, queries, heartbeat), timing);
 	}
 
 	private static Counts count(NodeRepository nodes, ExecutionQueryRepository queries, NodeHeartbeat heartbeat) {
