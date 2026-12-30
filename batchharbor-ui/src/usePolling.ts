@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ForbiddenError, SignedOutError } from './api'
+import { retryDelay } from './retry'
 
 export interface Polled<T> {
   data: T | null
@@ -7,7 +8,8 @@ export interface Polled<T> {
 }
 
 /**
- * Polls while the tab is visible and keeps the last value if a request fails.
+ * Polls while the tab is visible and keeps the last value if a request fails. After a failure it
+ * tries again in 5 seconds, then less and less often.
  * Stops on 401/403 until the tab becomes visible again.
  *
  * @param key reloads when it changes, or stops polling when null
@@ -37,8 +39,7 @@ export function usePolling<T>(
     let current: AbortController | null = null
     let seq = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    const initial = latest.current.interval
-    let pause = typeof initial === 'number' ? initial : 5000
+    let failures = 0
 
     async function tick() {
       clearTimeout(timer)
@@ -50,11 +51,13 @@ export function usePolling<T>(
       const req = new AbortController()
       current = req
       const id = ++seq
+      let pause: number
       try {
         const data = await latest.current.load(req.signal)
         if (disposed || id !== seq || req.signal.aborted) {
           return
         }
+        failures = 0
         setState({ key, data, error: null })
         const next = latest.current.interval
         pause = typeof next === 'number' ? next : next(data)
@@ -66,6 +69,7 @@ export function usePolling<T>(
         if (error instanceof SignedOutError || error instanceof ForbiddenError) {
           return
         }
+        pause = retryDelay(++failures)
       }
       if (!disposed && id === seq && !req.signal.aborted) {
         timer = setTimeout(tick, pause)
@@ -73,6 +77,7 @@ export function usePolling<T>(
     }
 
     function onVisibilityChange() {
+      failures = 0
       void tick()
     }
 

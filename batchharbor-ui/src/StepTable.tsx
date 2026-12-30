@@ -3,7 +3,7 @@ import type { Details, Execution } from './api'
 import { StateLabel } from './ExecutionTable'
 import { formatDuration, formatNumber, isActive, silentSince } from './format'
 import { runHash } from './route'
-import { toRows, type StepRow } from './steps'
+import { earliest, latest, toRows, type StepRow } from './steps'
 
 /** Partitions shown at once: every row is drawn again each second. The ones with problems come first. */
 const PAGE = 500
@@ -16,21 +16,23 @@ interface Window {
 }
 
 function windowOf(execution: Execution, rows: StepRow[], now: number): Window {
-  const starts = rows.flatMap((it) => it.startedAt ?? [])
-  const start = Math.min(...(execution.startedAt ? [Date.parse(execution.startedAt)] : []), ...starts)
-  const ends = rows.flatMap((it) => it.endedAt ?? [])
-  const end = execution.endedAt ? Date.parse(execution.endedAt) : now
+  const start = earliest([execution.startedAt ? Date.parse(execution.startedAt) : now, ...rows.flatMap((it) => it.startedAt ?? [])])
+  const end = latest([execution.endedAt ? Date.parse(execution.endedAt) : now, ...rows.flatMap((it) => it.endedAt ?? [])])
   const lastHeartbeatAt = silentSince(execution)
   return {
     start,
-    end: Math.max(end, start + 1, ...ends),
+    end: Math.max(end, start + 1),
     silentSince: lastHeartbeatAt ? Date.parse(lastHeartbeatAt) : null,
   }
 }
 
+const takeFocus = (element: HTMLElement | null) => element?.focus()
+
 export function StepTable({ details, now }: { details: Details; now: number }) {
   // How many partitions of each step are shown.
   const [shown, setShown] = useState(new Map<string, number>())
+  // The last click removes the button that shows more, so the focus goes to the first new partition.
+  const [focused, setFocused] = useState<string | null>(null)
   // The clock ticks every second, but the steps change only when they are loaded again.
   const rows = useMemo(() => toRows(details), [details])
   if (rows.length === 0) {
@@ -42,7 +44,10 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
     )
   }
   const time = windowOf(details.execution, rows, now)
-  const show = (name: string, count: number) => setShown(new Map(shown).set(name, count))
+  const show = (id: string, count: number, partToFocus: string | null = null) => {
+    setShown(new Map(shown).set(id, count))
+    setFocused(partToFocus)
+  }
   const isLive = isActive(details.execution.state)
   return (
     <table className="steps">
@@ -65,12 +70,12 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
       </thead>
       <tbody>
         {rows.flatMap((row) => {
-          const count = shown.get(row.name) ?? 0
+          const count = shown.get(row.id) ?? 0
           const hidden = row.parts.length - count
           return [
-            <Row key={row.name} row={row} time={time} isLive={isLive}>
+            <Row key={row.id} row={row} time={time} isLive={isLive}>
               {row.parts.length > 0 ? (
-                <button className="partitions" aria-expanded={count > 0} onClick={() => show(row.name, count > 0 ? 0 : PAGE)}>
+                <button className="partitions" aria-expanded={count > 0} onClick={() => show(row.id, count > 0 ? 0 : PAGE)}>
                   {row.name} <span className="muted">{countParts(row.parts)}</span>
                 </button>
               ) : (
@@ -78,15 +83,15 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
               )}
             </Row>,
             ...row.parts.slice(0, count).map((part) => (
-              <Row key={`${row.name}:${part.name}`} row={part} time={time} isLive={isLive} isPart>
+              <Row key={part.id} row={part} time={time} isLive={isLive} isPart isFocused={part.id === focused}>
                 {part.name}
               </Row>
             )),
             count > 0 && hidden > 0 && (
-              <tr key={`${row.name}:`}>
+              <tr key={`more:${row.id}`}>
                 <td />
                 <td colSpan={5} className="is-part">
-                  <button onClick={() => show(row.name, count + PAGE)}>
+                  <button onClick={() => show(row.id, count + PAGE, hidden > PAGE ? null : row.parts[count]!.id)}>
                     Show {Math.min(PAGE, hidden)} more{hidden > PAGE && ` of ${formatNumber(hidden)}`}
                   </button>
                 </td>
@@ -109,16 +114,22 @@ interface RowProps {
   time: Window
   isLive: boolean
   isPart?: boolean
+  isFocused?: boolean
   children: React.ReactNode
 }
 
-function Row({ row, time, isLive, isPart, children }: RowProps) {
+function Row({ row, time, isLive, isPart, isFocused, children }: RowProps) {
   const name = (
     <>
       <td>
         <StateLabel state={row.state} />
       </td>
-      <th scope="row" className={isPart ? 'is-part' : undefined}>
+      <th
+        scope="row"
+        className={isPart ? 'is-part' : undefined}
+        tabIndex={isFocused ? -1 : undefined}
+        ref={isFocused ? takeFocus : undefined}
+      >
         {children}
       </th>
     </>

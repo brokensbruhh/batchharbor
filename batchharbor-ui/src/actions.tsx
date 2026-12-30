@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { act, ApiError, ForbiddenError, get, SignedOutError, type Action, type ActionDecision, type ActionType, type Execution } from './api'
+import { sleep } from './retry'
 import { runHash } from './route'
 
 export const ACTION_LABELS: Record<ActionType, string> = {
@@ -127,6 +128,7 @@ interface ActionDialogProps {
 
 function ActionDialog({ execution, decision, onClose, onDone }: ActionDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const closed = useRef<AbortSignal>(null)
   // The same key is sent again after a lost answer, so that nothing is done twice.
   const key = useRef(newKey())
   const [newWarning, setNewWarning] = useState<string | null>(null)
@@ -140,16 +142,20 @@ function ActionDialog({ execution, decision, onClose, onDone }: ActionDialogProp
   const confirmation = typed.warning === warning ? typed.text : ''
 
   useEffect(() => {
+    const abort = new AbortController()
+    closed.current = abort.signal
     // React runs effects twice during development.
     if (!dialog.current!.open) {
       dialog.current!.showModal()
     }
+    return () => abort.abort()
   }, [])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setError(null)
+    const signal = closed.current!
     let isAccepted = false
     try {
       let action = await act(execution.id, key.current, {
@@ -158,22 +164,24 @@ function ActionDialog({ execution, decision, onClose, onDone }: ActionDialogProp
         confirmation: warning ? confirmation.trim() : null,
       })
       isAccepted = true
-      while (action.status === 'IN_PROGRESS' && dialog.current) {
-        await new Promise((resolve) => setTimeout(resolve, 1000))
-        action = await get<Action>('actions/' + key.current)
+      while (action.status === 'IN_PROGRESS') {
+        await sleep(1000, signal)
+        signal.throwIfAborted()
+        action = await get<Action>('actions/' + key.current, signal)
       }
-      // Closed in the meantime: the result is in the action log.
-      if (!dialog.current) {
-        return
-      }
+      signal.throwIfAborted()
       if (action.status === 'SUCCEEDED') {
-        dialog.current.close()
+        dialog.current!.close()
         onDone(action)
         return
       }
       key.current = newKey()
       setError(action.message ?? 'The action failed, see the application log')
     } catch (error) {
+      if (signal.aborted) {
+        // The dialog is closed. The result is in the action log.
+        return
+      }
       if (error instanceof ApiError && !isAccepted && isRefusal(error.status)) {
         key.current = newKey()
         if (error.code === 'confirmation-required') {
@@ -202,7 +210,8 @@ function ActionDialog({ execution, decision, onClose, onDone }: ActionDialogProp
           <p>{CONSEQUENCES[decision.type]}</p>
           {decision.note && <p>{decision.note}</p>}
           {warning && (
-            <p className="warning" role={newWarning ? 'alert' : undefined}>
+            // A screen reader announces an alert when it appears, not when its text changes.
+            <p key={warning} className="warning" role={newWarning ? 'alert' : undefined}>
               {warning}
             </p>
           )}

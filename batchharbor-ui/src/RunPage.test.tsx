@@ -286,6 +286,21 @@ it('waits for an action that takes long', async () => {
   expect(await screen.findByRole('heading', { name: 'importPayments #9' }, { timeout: 3000 })).toBeTruthy()
 })
 
+it('stops waiting for an action when the dialog is closed', async () => {
+  const user = userEvent.setup()
+  answers = [() => json(action({ status: 'IN_PROGRESS', newExecutionId: null }), 202)]
+  log = [action()]
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: 'Restart' }))
+  const dialog = within(screen.getByRole('dialog'))
+  await user.click(dialog.getByRole('button', { name: 'Restart' }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  await user.click(dialog.getByRole('button', { name: 'Close' }))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1200)))
+  expect(requests.filter((it) => it.startsWith('/api/actions/'))).toEqual([])
+  expect(location.hash).toBe('#/run/6')
+})
+
 it('names the steps that start again, and there is nothing to type', async () => {
   const user = userEvent.setup()
   const note = 'These steps have no saved position and will repeat all their work, including what is already done: savePayments.'
@@ -391,10 +406,13 @@ it('asks to confirm again when the risk changes', async () => {
   await user.click(await screen.findByText('More actions'))
   await user.click(screen.getByRole('button', { name: 'Abandon' }))
   const dialog = within(screen.getByRole('dialog', { description: /never run again/ }))
+  const former = dialog.getByText(/never run again/)
   expect(dialog.queryByRole('alert')).toBeNull()
   await user.type(dialog.getByLabelText('Type importPayments to confirm'), 'importPayments')
   await user.click(dialog.getByRole('button', { name: 'Abandon' }))
-  expect((await dialog.findByRole('alert')).textContent).toBe('Its node is alive.')
+  const alert = await dialog.findByRole('alert')
+  expect(alert.textContent).toBe('Its node is alive.')
+  expect(alert, 'a screen reader notices only a new element').not.toBe(former)
   expect(dialog.getByLabelText<HTMLInputElement>('Type importPayments to confirm').value).toBe('')
   await waitFor(() => expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Abandon' }).disabled).toBe(true))
 })
@@ -437,14 +455,53 @@ it('explains a run whose end was not saved', async () => {
   expect(settle.querySelector('.tape-silence')).toBeNull()
 })
 
+const manager = (name: string) =>
+  step(name, {
+    status: 'FAILED',
+    exitMessage:
+      'org.springframework.batch.core.job.JobExecutionException: Partition handler returned an unsuccessful step\n\tat A.java',
+  })
+
+it('names every step with an error of its own', async () => {
+  runs[6] = failedImport({
+    steps: [
+      manager('sync'),
+      step('part:a'),
+      step('part:b', { id: 2, status: 'FAILED', exitMessage: 'supplier is down' }),
+      step('sendReport', { id: 3, status: 'FAILED', exitMessage: 'no mail server' }),
+    ],
+  })
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Error in part:b, sendReport' })).toBeTruthy()
+})
+
+it('blames the step that starts partitions if they are fine', async () => {
+  runs[6] = failedImport({
+    steps: [step('sync', { status: 'FAILED', exitMessage: 'Timeout occurred before all partitions returned' }), step('part:a'), step('part:b')],
+  })
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Error in sync' })).toBeTruthy()
+})
+
+it('tells a step from its partitions with the same name', async () => {
+  const user = userEvent.setup()
+  const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
+  runs[6] = failedImport({
+    steps: [step('sync', { id: 1 }), step('sync:a', { id: 2 }), step('sync:b', { id: 3 }), step('clean', { id: 4 }), step('clean', { id: 5 })],
+  })
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /sync 2 of 2 partitions done/ }))
+  expect(screen.getAllByRole('rowheader').map((it) => it.textContent)).toEqual(
+    expect.arrayContaining(['sync', 'sync 2 of 2 partitions done', 'a', 'b', 'clean', 'clean']),
+  )
+  expect(complaints).not.toHaveBeenCalled()
+  complaints.mockRestore()
+})
+
 it('opens partitions on demand', async () => {
   const user = userEvent.setup()
   runs[6] = failedImport({
-    steps: [
-      step('sync', { status: 'FAILED', exitMessage: 'manager' }),
-      step('part:a'),
-      step('part:b', { status: 'FAILED', exitMessage: 'supplier is down' }),
-    ],
+    steps: [manager('sync'), step('part:a'), step('part:b', { status: 'FAILED', exitMessage: 'supplier is down' })],
   })
   render(<App />)
   expect(await screen.findByRole('heading', { name: 'Error in part:b' })).toBeTruthy()
@@ -455,7 +512,7 @@ it('opens partitions on demand', async () => {
 
 it('shows thousands of partitions in pages, the failed ones first', async () => {
   const user = userEvent.setup()
-  const parts = Array.from({ length: 1200 }, (_, i) => step(`part:${i + 1}`, i === 1100 ? { status: 'FAILED' } : {}))
+  const parts = Array.from({ length: 1200 }, (_, i) => step(`part:${i + 1}`, { id: i + 1, status: i === 1100 ? 'FAILED' : 'COMPLETED' }))
   runs[6] = failedImport({ steps: parts })
   render(<App />)
   await user.click(await screen.findByRole('button', { name: /part 1,199 of 1,200 partitions done/ }))
@@ -464,9 +521,12 @@ it('shows thousands of partitions in pages, the failed ones first', async () => 
   expect(names().slice(0, 3)).toEqual(['1101', '1', '2'])
 
   await user.click(screen.getByRole('button', { name: 'Show 500 more of 700' }))
-  await user.click(screen.getByRole('button', { name: 'Show 200 more' }))
+  const last = screen.getByRole('button', { name: 'Show 200 more' })
+  expect(document.activeElement).toBe(last)
+  await user.click(last)
   expect(names()).toHaveLength(1200)
   expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull()
+  expect(document.activeElement!.textContent, 'the button is gone, so the focus goes to the first new row').toBe('1000')
   // A slow machine draws so many rows for longer than the usual 5 seconds.
 }, 20_000)
 

@@ -2,10 +2,11 @@ import { parseRoute } from './route'
 import { runFingerprint } from './RunPage'
 import { stepState, toRows } from './steps'
 import { STATES, type Dashboard, type Execution, type Step } from './api'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { needAttention } from './ListPage'
 import { NO_FILTERS, parseHash, toHash, toQuery } from './filters'
-import { formatDuration, formatStart } from './format'
+import { formatDuration, formatStart, formatZone } from './format'
+import { retryDelay } from './retry'
 import { chooseSpan, toBar } from './Tape'
 
 const NOW = Date.parse('2026-12-22T12:00:00Z')
@@ -63,6 +64,14 @@ it('shows the date of other days, and the year if it was long ago', () => {
   expect(formatStart(hoursAgo(0), NOW)).toMatch(/^\d\d:\d\d:\d\d$/)
   expect(formatStart(hoursAgo(24 * 60), NOW)).toMatch(/^2[34] Oct, \d\d:\d\d$/)
   expect(formatStart(hoursAgo(24 * 365), NOW)).toMatch(/^2[123] Dec 2025, \d\d:\d\d$/)
+  expect(formatStart(hoursAgo(-24 * 365), NOW)).toMatch(/^2[123] Dec 2027, \d\d:\d\d$/)
+})
+
+it('names the time zone even if the browser has no short name for it', () => {
+  expect(formatZone(NOW)).toMatch(/^[A-Z]/)
+  const parts = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockReturnValue([])
+  expect(formatZone(NOW)).toBe(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  parts.mockRestore()
 })
 
 describe('a bar on the tape', () => {
@@ -170,6 +179,47 @@ it('partitions are one row, also when some were done by an earlier run', () => {
     ['p2', null],
     ['p10', 1],
   ])
+})
+
+it('only different partitions are one row, and the steps keep their order', () => {
+  const rows = toRows({
+    execution: execution({}),
+    doneEarlier: [{ name: 'check', executionId: 1 }],
+    steps: [
+      step('sync', { id: 1 }),
+      step('sync:a', { id: 2 }),
+      step('sync:b', { id: 3 }),
+      // A flow may lead to the same step twice.
+      step('load:file', { id: 4 }),
+      step('clean', { id: 5 }),
+      step('load:file', { id: 6 }),
+      step('clean', { id: 7 }),
+    ],
+  })
+  expect(rows.map((it) => [it.name, it.parts.length])).toEqual([
+    ['check', 0],
+    ['sync', 0],
+    ['sync', 2],
+    ['load:file', 0],
+    ['clean', 0],
+    ['load:file', 0],
+    ['clean', 0],
+  ])
+  const ids = rows.flatMap((it) => [it.id, ...it.parts.map((part) => part.id)])
+  expect(new Set(ids).size).toBe(9)
+})
+
+it('shows a run with 200,000 partitions', () => {
+  const steps = Array.from({ length: 200_000 }, (_, id) => step(`sync:p${id}`, { id }))
+  expect(toRows({ execution: execution({}), doneEarlier: [], steps })[0]).toMatchObject({ read: 2_000_000, durationMs: 10_000 })
+})
+
+it('asks a silent server less and less often', () => {
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  expect([1, 2, 3, 4, 5, 6, 2000].map(retryDelay)).toEqual([5000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000])
+  random.mockReturnValue(0)
+  expect(retryDelay(1)).toBe(3750)
+  random.mockRestore()
 })
 
 it('20,000 partitions in random order do not freeze the page', () => {

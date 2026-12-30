@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ForbiddenError, get, readEvents, SignedOutError, type Dashboard, type Update } from './api'
+import { retryDelay, sleep } from './retry'
 
 /** Fallback to GET /dashboard if an intervening proxy buffers the SSE stream. */
 const FIRST_MESSAGE_MS = 5000
@@ -7,7 +8,8 @@ const FIRST_MESSAGE_MS = 5000
 /** Watchdog timeout; server sends keepalive ticks every ~5 s. */
 const SILENCE_MS = 30_000
 
-const RETRY_MS = 5000
+/** Between ordinary requests, if there is no stream. */
+const POLL_MS = 5000
 
 export interface Live {
   dashboard: Dashboard | null
@@ -58,11 +60,13 @@ export function useLive(): Live {
 
 /** Stays connected until the signal aborts or the user loses access. */
 async function follow(signal: AbortSignal, onUpdate: (update: Update) => void, onError: (error: Error) => void) {
+  let failures = 0
   while (!signal.aborted) {
     let streamed = false
     try {
       await readStream(signal, (update) => {
         streamed = true
+        failures = 0
         onUpdate(update)
       })
     } catch (error) {
@@ -73,6 +77,7 @@ async function follow(signal: AbortSignal, onUpdate: (update: Update) => void, o
     if (!streamed) {
       try {
         const update = await get<Update>('dashboard', signal)
+        failures = 0
         if (!signal.aborted) {
           onUpdate(update)
         }
@@ -80,11 +85,12 @@ async function follow(signal: AbortSignal, onUpdate: (update: Update) => void, o
         if (stopsOn(error, signal, onError)) {
           return
         }
+        failures++
         onError(error as Error)
       }
     }
     // Jitter reconnect delay to avoid a thundering herd after server restarts.
-    await sleep(streamed ? 500 + Math.random() * 1000 : RETRY_MS, signal)
+    await sleep(streamed ? 500 + Math.random() * 1000 : failures > 0 ? retryDelay(failures) : POLL_MS, signal)
   }
 }
 
@@ -121,21 +127,6 @@ async function readStream(signal: AbortSignal, onUpdate: (update: Update) => voi
     // Also closes the connection if a message could not be read.
     stop()
   }
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) {
-    return Promise.resolve()
-  }
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms)
-    function done() {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', done)
-      resolve()
-    }
-    signal.addEventListener('abort', done)
-  })
 }
 
 /** Returns the current timestamp, updating at 1 Hz while visible so active durations tick live. */

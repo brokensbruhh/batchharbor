@@ -185,6 +185,9 @@ function Silence({ execution, now }: { execution: Execution; now: number }) {
   )
 }
 
+/** Spring Batch writes it to the step that starts partitions if one of them has failed. */
+const PARTITION_FAILED = 'Partition handler returned an unsuccessful step'
+
 function Failure({ details }: { details: Details }) {
   const { execution, failureCause, steps } = details
   const isBroken = execution.state === 'FAILED' || execution.state === 'UNKNOWN' || execution.state === 'ABANDONED'
@@ -192,9 +195,8 @@ function Failure({ details }: { details: Details }) {
     return null
   }
   const failed = steps.filter((it) => stepState(it.status, execution.state) === 'FAILED')
-  // The step that only starts partitions fails because of them.
-  const parts = failed.filter((it) => it.name.includes(':'))
-  const culprits = parts.length > 0 ? parts : failed
+  const own = failed.filter((it) => !it.exitMessage?.includes(PARTITION_FAILED))
+  const culprits = own.some((it) => it.name.includes(':')) ? own : failed
   const trace = culprits.find((it) => it.exitMessage)?.exitMessage ?? details.exitMessage
   if (!failureCause && !trace) {
     return execution.state === 'ABANDONED' ? null : (
