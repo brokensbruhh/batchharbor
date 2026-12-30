@@ -172,6 +172,11 @@ it('partitions are one row, also when some were done by an earlier run', () => {
   ])
 })
 
+it('shows a run with 200,000 partitions', () => {
+  const steps = Array.from({ length: 200_000 }, (_, id) => step(`sync:p${id}`, { id }))
+  expect(toRows({ execution: execution({}), doneEarlier: [], steps })[0]).toMatchObject({ read: 2_000_000, durationMs: 10_000 })
+})
+
 it('20,000 partitions in random order do not freeze the page', () => {
   const steps = Array.from({ length: 20_000 }, (_, i) => step(`sync:p${(i * 7919) % 20_000}`))
   const start = performance.now()

@@ -21,6 +21,7 @@
 - The health check reads the database at most once every 2 seconds. Every request to `/actuator/health` used to count the stuck executions again.
 - If the stuck executions cannot be counted, the metric `batchharbor.nodes.alive` keeps its value. It used to become `NaN` too.
 - Masking no longer hides the address in `http://[2001:db8::1]:8080/a@b` and ordinary words in errors like `Basic authentication failed`.
+- The page of a run with more than 100,000 partitions opens. The browser used to run out of stack, and the page stayed empty.
 
 ## [0.3.1] - 2026-12-30
 

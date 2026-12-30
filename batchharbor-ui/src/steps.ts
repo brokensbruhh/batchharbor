@@ -79,11 +79,16 @@ function alarm({ state }: StepRow): number {
   return state === 'COMPLETED' ? STATES.length : STATES.indexOf(state)
 }
 
+/** Math.min(...values) runs out of stack on a hundred thousand values. */
+export const earliest = (moments: number[]) => moments.reduce((a, b) => Math.min(a, b))
+
+export const latest = (moments: number[]) => moments.reduce((a, b) => Math.max(a, b))
+
 function toGroup(name: string, parts: StepRow[]): StepRow {
   const sum = (field: 'read' | 'written' | 'filtered' | 'skipped' | 'rollbacks') => parts.reduce((total, it) => total + it[field], 0)
   const mine = parts.filter((it) => it.startedAt !== null)
-  const startedAt = mine.length > 0 ? Math.min(...mine.map((it) => it.startedAt!)) : null
-  const endedAt = mine.length > 0 && mine.every((it) => it.endedAt !== null) ? Math.max(...mine.map((it) => it.endedAt!)) : null
+  const startedAt = mine.length > 0 ? earliest(mine.map((it) => it.startedAt!)) : null
+  const endedAt = mine.length > 0 && mine.every((it) => it.endedAt !== null) ? latest(mine.map((it) => it.endedAt!)) : null
   return {
     name,
     doneIn: null,

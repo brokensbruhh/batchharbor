@@ -3,7 +3,7 @@ import type { Details, Execution } from './api'
 import { StateLabel } from './ExecutionTable'
 import { formatDuration, formatNumber, isActive, silentSince } from './format'
 import { runHash } from './route'
-import { toRows, type StepRow } from './steps'
+import { earliest, latest, toRows, type StepRow } from './steps'
 
 /** Partitions shown at once: every row is drawn again each second. The ones with problems come first. */
 const PAGE = 500
@@ -16,14 +16,12 @@ interface Window {
 }
 
 function windowOf(execution: Execution, rows: StepRow[], now: number): Window {
-  const starts = rows.flatMap((it) => it.startedAt ?? [])
-  const start = Math.min(...(execution.startedAt ? [Date.parse(execution.startedAt)] : []), ...starts)
-  const ends = rows.flatMap((it) => it.endedAt ?? [])
-  const end = execution.endedAt ? Date.parse(execution.endedAt) : now
+  const start = earliest([execution.startedAt ? Date.parse(execution.startedAt) : now, ...rows.flatMap((it) => it.startedAt ?? [])])
+  const end = latest([execution.endedAt ? Date.parse(execution.endedAt) : now, ...rows.flatMap((it) => it.endedAt ?? [])])
   const lastHeartbeatAt = silentSince(execution)
   return {
     start,
-    end: Math.max(end, start + 1, ...ends),
+    end: Math.max(end, start + 1),
     silentSince: lastHeartbeatAt ? Date.parse(lastHeartbeatAt) : null,
   }
 }
