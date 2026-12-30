@@ -6,6 +6,7 @@
 - An action is accepted only if the `Sec-Fetch-Site` header is missing or says that the request comes from the same origin. Only the exact values `cross-site` and `same-site` used to be rejected.
 - `GET /api/session` gives the CSRF token only to users who can act. If the application lets everybody open the console, every such request without a cookie used to create an HTTP session.
 - Before signing in, the console no longer tells the names of its roles.
+- Masking hides a password in a URL if it is longer than 200 characters, like the temporary passwords of Amazon RDS, or starts with digits and a comma, like `1234,secret`.
 
 ### Fixed
 - On MySQL the filter by a frequent job no longer reads and sorts all its executions. With 1,000,000 executions in the database it took 3.6 s, now 3 ms.
@@ -19,6 +20,7 @@
 - The log warns if a heartbeat was so late that other nodes could consider this one dead.
 - The health check reads the database at most once every 2 seconds. Every request to `/actuator/health` used to count the stuck executions again.
 - If the stuck executions cannot be counted, the metric `batchharbor.nodes.alive` keeps its value. It used to become `NaN` too.
+- Masking no longer hides the address in `http://[2001:db8::1]:8080/a@b` and ordinary words in errors like `Basic authentication failed`.
 
 ## [0.3.1] - 2026-12-30
 

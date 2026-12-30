@@ -48,6 +48,10 @@ class SecretMaskerTests {
 			passphrase=abc jwt=x.y                       | passphrase=****** jwt=******
 			ftp://app:p4/s?s@files/x                     | ftp://app:******@files/x
 			ftp://app:p@ss@files/x                       | ftp://app:******@files/x
+			ftp://app:1234,p@files/x                     | ftp://app:******@files/x
+			ftp://app:p@[2001:db8::1]:21/x@y             | ftp://app:******@[2001:db8::1]:21/x@y
+			proxy: Basic dXNlcjpwYXNz.                   | proxy: Basic ******
+			Bearer supersecret is not valid              | Bearer ****** is not valid
 			jdbc:oracle:thin:app/p4ss@//db:1521/x        | jdbc:oracle:thin:app/******@//db:1521/x
 			{"password": "a\\"b c", "id": 5}              | {"password": ******, "id": 5}
 			private_key: abc, privateKey='a b'           | private_key: ******, privateKey=******
@@ -107,10 +111,20 @@ class SecretMaskerTests {
 	@ParameterizedTest
 	@ValueSource(strings = { "duplicate key: 5", "Payment 31200 has no IBAN", "http://host:8080/a@b", "http://host:8080?to=a@b",
 			"jdbc:postgresql://a:5432,b:5432/x?user=me@corp", "class com.acme.eyJob.Step.run",
+			"http://[2001:db8::1]:8080/a@b", "jdbc:postgresql://[::1]:5432,[::2]:5432/x?user=me@corp",
+			"Basic authentication failed", "Bearer authorization header is missing", "Use Bearer authentication.",
+			"basic constraints check failed: this is not a CA certificate",
 			"Duplicate entry 'x' for key 'PRIMARY'", "token expired", "Row 5: key=7", "jdbc:oracle:thin:@//db:1521/x?user=a@b",
 			"https://example.com/a?signed=1&author=b", "401: Authorization header is missing" })
 	void keepsUsefulText(String text) {
 		assertThat(this.masker.maskText(text, List.of())).isEqualTo(text);
+	}
+
+	/** A temporary password of Amazon RDS has more than a thousand characters. */
+	@Test
+	void hidesALongPassword() {
+		String password = "db.example.com:3306/?Action=connect&X-Amz-Security-Token=" + "a1%2F".repeat(300);
+		assertMasked("jdbc:mysql://app:" + password + "@db/x", "jdbc:mysql://app:******@db/x");
 	}
 
 	@Test
