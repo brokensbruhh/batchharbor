@@ -1,10 +1,15 @@
 package io.github.brokensbruhh.batchharbor.action;
 
+import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.brokensbruhh.batchharbor.node.JobStarts;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
@@ -16,6 +21,7 @@ import io.github.brokensbruhh.batchharbor.query.ExecutionSummary;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -26,17 +32,22 @@ import org.springframework.batch.core.job.JobInstance;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.CannotCreateTransactionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -110,8 +121,7 @@ class ActionServiceLockTests {
 	void aStopThatIsHalfDoneIsDone() throws Exception {
 		given(this.operator.stop(any(JobExecution.class))).willAnswer((call) -> {
 			given(this.execution.status()).willReturn(BatchStatus.STOPPED);
-			given(this.audit.find("key")).willReturn(Optional.of(new ActionRecord(1, "key", 1, ActionType.STOP,
-					ActionStatus.SUCCEEDED, "anna", null, null, null, null, null, null, null)));
+			given(this.audit.find("key")).willReturn(Optional.of(record(ActionStatus.SUCCEEDED)));
 			throw new OptimisticLockingFailureException("wrong version");
 		});
 
@@ -136,8 +146,7 @@ class ActionServiceLockTests {
 	@Test
 	void returnsEarlierResultWhenSameKeyFinishesBeforePolicyCheck() {
 		given(this.execution.status()).willReturn(BatchStatus.STOPPED);
-		ActionRecord earlier = new ActionRecord(7, "key", 1, ActionType.STOP, ActionStatus.SUCCEEDED, "anna", null, null,
-				null, null, null, null, null);
+		ActionRecord earlier = record(ActionStatus.SUCCEEDED);
 		given(this.audit.find("key")).willReturn(Optional.empty(), Optional.of(earlier));
 
 		assertThat(this.service.execute(this.stop)).isSameAs(earlier);
@@ -149,19 +158,46 @@ class ActionServiceLockTests {
 	void recordsTheResultWhenTheDatabaseIsBack() throws Exception {
 		AtomicInteger calls = new AtomicInteger();
 		willAnswer((call) -> {
-			if (calls.incrementAndGet() <= 11) {
+			if (calls.incrementAndGet() <= 10) {
 				throw new DataAccessResourceFailureException("connection refused");
 			}
 			return null;
 		}).given(this.audit).finish(any(), any(), any(), any());
-		given(this.audit.find("key")).willReturn(Optional.empty(), Optional.of(new ActionRecord(1, "key", 1,
-				ActionType.STOP, ActionStatus.IN_PROGRESS, "anna", null, null, null, null, null, null, null)));
+		given(this.audit.find("key")).willReturn(Optional.empty(), Optional.of(record(ActionStatus.IN_PROGRESS)));
 
 		assertThat(this.service.execute(this.stop).status()).isEqualTo(ActionStatus.IN_PROGRESS);
 
-		verify(this.audit, timeout(10_000).times(12)).finish("key", ActionStatus.SUCCEEDED, null, null);
+		verify(this.audit, timeout(10_000).times(11)).finish("key", ActionStatus.SUCCEEDED, null, null);
 		verify(this.operator).stop(any(JobExecution.class));
 		this.service.destroy();
+	}
+
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void triesToRecordTheResultLessOftenAndSaysWhy(CapturedOutput output) {
+		AtomicReference<Runnable> attempt = new AtomicReference<>();
+		List<Long> pauses = new ArrayList<>();
+		ScheduledExecutorService journal = mock(ScheduledExecutorService.class);
+		given(journal.schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS))).willAnswer((call) -> {
+			attempt.set(call.getArgument(0));
+			pauses.add(call.getArgument(1));
+			return null;
+		});
+		ReflectionTestUtils.setField(this.service, "journal", journal);
+		given(this.audit.find("key")).willReturn(Optional.empty(), Optional.of(record(ActionStatus.IN_PROGRESS)));
+		willThrow(new DataAccessResourceFailureException("connection refused")).given(this.audit)
+			.finish(any(), any(), any(), any());
+		this.service.execute(this.stop);
+
+		willThrow(new BadSqlGrammarException("update", "UPDATE", new SQLException("permission denied"))).given(this.audit)
+			.finish(any(), any(), any(), any());
+		for (int i = 0; i < 6; i++) {
+			attempt.get().run();
+		}
+
+		assertThat(pauses).containsExactly(2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L);
+		assertThat(output).containsOnlyOnce("still could not record that action key is SUCCEEDED")
+			.contains("permission denied");
 	}
 
 	/** Every attempt waits for the pool, which gives up after 30 seconds by default. */
@@ -205,6 +241,10 @@ class ActionServiceLockTests {
 			.isThrownBy(() -> this.service.execute(new ActionRequest("key", 1, ActionType.RESTART, "anna", null, null)));
 
 		verify(this.audit).finish(eq("key"), eq(ActionStatus.REJECTED), contains("Try again"), isNull());
+	}
+
+	private static ActionRecord record(ActionStatus status) {
+		return new ActionRecord(1, "key", 1, ActionType.STOP, status, "anna", null, null, null, null, null, null, null);
 	}
 
 }

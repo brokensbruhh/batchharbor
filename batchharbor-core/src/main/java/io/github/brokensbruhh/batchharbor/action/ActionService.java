@@ -78,7 +78,9 @@ public class ActionService implements DisposableBean {
 
 	private static final Duration PATIENCE = Duration.ofSeconds(2);
 
-	private static final Duration JOURNAL_RETRY = Duration.ofSeconds(2);
+	private static final long FIRST_PAUSE = 2_000;
+
+	private static final long LONGEST_PAUSE = 60_000;
 
 	private final JobRepository jobRepository;
 
@@ -554,20 +556,29 @@ public class ActionService implements DisposableBean {
 		}
 		catch (RuntimeException ex) {
 			logger.warn("BatchHarbor could not record that " + fact + ", it will try again", ex);
-			writeLater(update);
+			writeLater(fact, update, FIRST_PAUSE);
 		}
 	}
 
-	private void writeLater(Runnable update) {
+	/** Never gives up: nothing else releases the lock while this node is alive. */
+	private void writeLater(String fact, Runnable update, long pause) {
 		this.journal.schedule(() -> {
 			try {
 				update.run();
+				logger.info("BatchHarbor recorded that " + fact);
 			}
 			catch (RuntimeException | Error ex) {
-				logger.debug("BatchHarbor still could not record the result of an action", ex);
-				writeLater(update);
+				long next = Math.min(pause * 2, LONGEST_PAUSE);
+				if (next == LONGEST_PAUSE && pause < next) {
+					logger.error("BatchHarbor still could not record that " + fact
+							+ ". Its execution stays locked until then. The next attempts are once a minute", ex);
+				}
+				else {
+					logger.debug("BatchHarbor could not record that " + fact, ex);
+				}
+				writeLater(fact, update, next);
 			}
-		}, JOURNAL_RETRY.toMillis(), TimeUnit.MILLISECONDS);
+		}, pause, TimeUnit.MILLISECONDS);
 	}
 
 	private void cancel(String key) {
