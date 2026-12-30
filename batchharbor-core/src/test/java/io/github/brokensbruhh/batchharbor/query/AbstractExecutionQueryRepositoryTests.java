@@ -799,12 +799,15 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		}
 		jdbc.batchUpdate("INSERT INTO ACME.BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID, FINISHED_AT) "
 				+ "VALUES (?, ?, TIMESTAMP '2020-01-01 00:00:00')", rows);
+		this.batch.node(1_999_999, 5, true);
+		this.batch.node(2_002_600, 5, true);
 
 		new NodeCleanup(dataSource(), DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX),
 				OWN_TABLES, Duration.ofDays(30))
 			.clean();
 
-		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ACME.BATCHHARBOR_EXECUTION_NODE", Integer.class)).isZero();
+		assertThat(jdbc.queryForList("SELECT JOB_EXECUTION_ID FROM ACME.BATCHHARBOR_EXECUTION_NODE", Long.class))
+			.containsExactlyInAnyOrder(1_999_999L, 2_002_600L);
 	}
 
 	/** The search and the deletion are two transactions, and a sleeping laptop may wake up between them. */
