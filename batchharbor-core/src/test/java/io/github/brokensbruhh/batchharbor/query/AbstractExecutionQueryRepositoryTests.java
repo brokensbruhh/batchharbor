@@ -11,6 +11,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -204,6 +205,41 @@ abstract class AbstractExecutionQueryRepositoryTests {
 			.extracting(ExecutionSummary::id)
 			.containsExactly(wanted);
 		assertThat(list(new ExecutionFilter("' OR '1'='1", Set.of(), null, null))).isEmpty();
+	}
+
+	/** A job with up to 1000 instances is found by them, other jobs by reading the history from the end. */
+	@Test
+	void jobFilterWorksForFewAndForManyInstances() {
+		long rare = this.batch.execution("rare", "FAILED");
+		this.batch.executions("frequent", 1000);
+		assertThat(countPages("frequent")).isEqualTo(1000);
+		long failed = this.batch.execution("frequent", "FAILED");
+		this.batch.executions("other", 1);
+
+		assertThat(countPages("frequent")).isEqualTo(1001);
+		assertThat(list(new ExecutionFilter("frequent", Set.of(), null, null)).get(0).id()).isEqualTo(failed);
+		assertThat(list(new ExecutionFilter("frequent", Set.of(ExecutionState.FAILED), null, null)))
+			.extracting(ExecutionSummary::id)
+			.containsExactly(failed);
+		assertThat(list(new ExecutionFilter("rare", Set.of(), null, null))).extracting(ExecutionSummary::id)
+			.containsExactly(rare);
+	}
+
+	private int countPages(String jobName) {
+		Set<Long> ids = new HashSet<>();
+		int rows = 0;
+		Long cursor = null;
+		do {
+			Page<ExecutionSummary> page = this.queries.findExecutions(new ExecutionFilter(jobName, Set.of(), null, null),
+					cursor, 200);
+			assertThat(page.items()).extracting(ExecutionSummary::jobName).containsOnly(jobName);
+			page.items().forEach((it) -> ids.add(it.id()));
+			rows += page.items().size();
+			cursor = page.nextCursor();
+		}
+		while (cursor != null);
+		assertThat(ids).as("no row comes twice").hasSize(rows);
+		return rows;
 	}
 
 	@Test

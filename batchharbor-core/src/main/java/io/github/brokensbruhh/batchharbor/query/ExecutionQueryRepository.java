@@ -49,6 +49,9 @@ public class ExecutionQueryRepository {
 	/** After this time the database cancels a query of the console. */
 	public static final Duration QUERY_TIMEOUT = Duration.ofSeconds(10);
 
+	/** A job with more instances is found faster by reading the history from the end. */
+	private static final int MAX_LISTED_INSTANCES = 1000;
+
 	/** The status alone gives these states, the node does not change them. */
 	private static final Set<ExecutionState> SAME_AS_STATUS = EnumSet.of(ExecutionState.COMPLETED,
 			ExecutionState.FAILED, ExecutionState.ABANDONED);
@@ -154,9 +157,20 @@ public class ExecutionQueryRepository {
 			}
 		}
 		if (filter.jobName() != null) {
-			from += " LEFT JOIN " + this.tables.jobInstance() + " i ON i.JOB_INSTANCE_ID = e.JOB_INSTANCE_ID";
-			conditions.add("i.JOB_NAME = :jobName");
-			params.put("jobName", filter.jobName());
+			if (hasManyInstances(filter.jobName())) {
+				from += " LEFT JOIN " + this.tables.jobInstance() + " i ON i.JOB_INSTANCE_ID = e.JOB_INSTANCE_ID";
+				conditions.add("i.JOB_NAME = :jobName");
+				params.put("jobName", filter.jobName());
+			}
+			else {
+				// By name PostgreSQL cannot tell a rare job from a usual one and reads the whole history.
+				List<Long> instances = findInstances(filter.jobName());
+				if (instances.isEmpty()) {
+					return new Page<>(List.of(), null);
+				}
+				conditions.add("e.JOB_INSTANCE_ID IN (:instances)");
+				params.put("instances", instances);
+			}
 		}
 		if (cursor != null) {
 			conditions.add("e.JOB_EXECUTION_ID < :cursor");
@@ -185,6 +199,24 @@ public class ExecutionQueryRepository {
 		}
 		List<ExecutionSummary> items = List.copyOf(rows.subList(0, size));
 		return new Page<>(items, items.get(size - 1).id());
+	}
+
+	/** Reads only the beginning of the unique index on JOB_NAME and JOB_KEY. */
+	private boolean hasManyInstances(String jobName) {
+		return this.jdbc
+			.sql("SELECT COUNT(*) FROM (SELECT JOB_KEY FROM " + this.tables.jobInstance()
+					+ " WHERE JOB_NAME = :jobName ORDER BY JOB_KEY LIMIT " + (MAX_LISTED_INSTANCES + 1) + ") k")
+			.param("jobName", jobName)
+			.query(Long.class)
+			.single() > MAX_LISTED_INSTANCES;
+	}
+
+	private List<Long> findInstances(String jobName) {
+		return this.jdbc
+			.sql("SELECT JOB_INSTANCE_ID FROM " + this.tables.jobInstance() + " WHERE JOB_NAME = :jobName")
+			.param("jobName", jobName)
+			.query(Long.class)
+			.list();
 	}
 
 	/**
