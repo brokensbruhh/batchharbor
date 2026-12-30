@@ -21,18 +21,18 @@ const zone = new Intl.DateTimeFormat('en-GB', { timeZoneName: 'short' })
 
 const HALF_A_YEAR = 182 * 24 * 3_600_000
 
-/** Only the time for today, the date as well for other days, and the year if it was long ago. */
+/** Only the time for today, the date as well for other days, and the year if it is half a year away. */
 export function formatStart(iso: string, now: number): string {
   const date = new Date(iso)
   if (date.toDateString() === new Date(now).toDateString()) {
     return time.format(date)
   }
-  return (now - date.getTime() > HALF_A_YEAR ? dayOfYear : dayAndTime).format(date)
+  return (Math.abs(now - date.getTime()) > HALF_A_YEAR ? dayOfYear : dayAndTime).format(date)
 }
 
 /** Time zone of the browser, for example "GMT+5". In summer it may be another one. */
 export function formatZone(now: number): string {
-  return zone.formatToParts(now).find((it) => it.type === 'timeZoneName')!.value
+  return zone.formatToParts(now).find((it) => it.type === 'timeZoneName')?.value ?? zone.resolvedOptions().timeZone
 }
 
 export function formatMark(at: number): string {

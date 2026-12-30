@@ -5,7 +5,7 @@ import { STATES, type Dashboard, type Execution, type Step } from './api'
 import { describe, expect, it, vi } from 'vitest'
 import { needAttention } from './ListPage'
 import { NO_FILTERS, parseHash, toHash, toQuery } from './filters'
-import { formatDuration, formatStart } from './format'
+import { formatDuration, formatStart, formatZone } from './format'
 import { retryDelay } from './retry'
 import { chooseSpan, toBar } from './Tape'
 
@@ -64,6 +64,14 @@ it('shows the date of other days, and the year if it was long ago', () => {
   expect(formatStart(hoursAgo(0), NOW)).toMatch(/^\d\d:\d\d:\d\d$/)
   expect(formatStart(hoursAgo(24 * 60), NOW)).toMatch(/^2[34] Oct, \d\d:\d\d$/)
   expect(formatStart(hoursAgo(24 * 365), NOW)).toMatch(/^2[123] Dec 2025, \d\d:\d\d$/)
+  expect(formatStart(hoursAgo(-24 * 365), NOW)).toMatch(/^2[123] Dec 2027, \d\d:\d\d$/)
+})
+
+it('names the time zone even if the browser has no short name for it', () => {
+  expect(formatZone(NOW)).toMatch(/^[A-Z]/)
+  const parts = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockReturnValue([])
+  expect(formatZone(NOW)).toBe(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  parts.mockRestore()
 })
 
 describe('a bar on the tape', () => {
