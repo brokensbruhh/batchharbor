@@ -69,6 +69,8 @@ public class ExecutionQueryRepository {
 
 	private final String stuck;
 
+	private final String countByState;
+
 	private final String selectSummary;
 
 	/**
@@ -94,11 +96,20 @@ public class ExecutionQueryRepository {
 		// Spring Batch saves the status before FINISHED_AT is set, unless saving fails.
 		this.stuck = "e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND (" + this.heartbeatAge
 				+ " > :allowedSilence OR x.FINISHED_AT IS NOT NULL)";
+		String finished = "WHEN e.STATUS = 'COMPLETED' THEN 'COMPLETED' WHEN e.STATUS = 'FAILED' THEN 'FAILED' "
+				+ "WHEN e.STATUS = 'ABANDONED' THEN 'ABANDONED' ELSE 'UNKNOWN' END";
 		this.state = "CASE WHEN " + this.stuck + " THEN 'STUCK' WHEN e.STATUS IN ('STARTING', 'STARTED') THEN 'RUNNING' "
 				+ "WHEN e.STATUS = 'STOPPING' OR (e.STATUS = 'STOPPED' AND x.FINISHED_AT IS NULL AND "
 				+ this.heartbeatAge + " <= :allowedSilence) THEN 'STOPPING' WHEN e.STATUS = 'STOPPED' THEN 'STOPPED' "
-				+ "WHEN e.STATUS = 'COMPLETED' THEN 'COMPLETED' WHEN e.STATUS = 'FAILED' THEN 'FAILED' "
-				+ "WHEN e.STATUS = 'ABANDONED' THEN 'ABANDONED' ELSE 'UNKNOWN' END";
+				+ finished;
+		// The node matters only for these statuses. The other rows are counted without the joins.
+		String needsNode = "e.STATUS IN ('STARTING', 'STARTED', 'STOPPING', 'STOPPED')";
+		this.countByState = "SELECT CASE " + finished + " AS EXECUTION_STATE, COUNT(*) AS TOTAL FROM "
+				+ tables.jobExecution() + " e WHERE e.CREATE_TIME >= :createdFrom AND (e.STATUS IS NULL OR NOT "
+				+ needsNode + ") GROUP BY EXECUTION_STATE UNION ALL SELECT " + this.state
+				+ " AS EXECUTION_STATE, COUNT(*) AS TOTAL" + fromExecutions() + " WHERE " + needsNode
+				+ " AND (e.CREATE_TIME >= :createdFrom OR " + this.state
+				+ " IN ('RUNNING', 'STOPPING', 'STUCK')) GROUP BY EXECUTION_STATE";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
 		// would have to sort the whole history to return one page.
 		this.selectSummary = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID, e.JOB_INSTANCE_ID, i.JOB_NAME, "
@@ -235,20 +246,13 @@ public class ExecutionQueryRepository {
 	 * that an execution stuck for a week does not disappear from the overview.
 	 */
 	public Map<ExecutionState, Long> countByState(Instant createdFrom) {
-		Set<ExecutionState> unfinished = EnumSet.of(ExecutionState.RUNNING, ExecutionState.STOPPING,
-				ExecutionState.STUCK);
 		Map<ExecutionState, Long> counts = new EnumMap<>(ExecutionState.class);
 		for (ExecutionState it : ExecutionState.values()) {
 			counts.put(it, 0L);
 		}
-		this.jdbc
-			.sql("SELECT " + this.state + " AS EXECUTION_STATE, COUNT(*) AS TOTAL" + fromExecutions()
-					+ " WHERE e.CREATE_TIME >= :createdFrom OR (e.STATUS IN (:statuses) AND " + this.state
-					+ " IN (:states)) GROUP BY EXECUTION_STATE")
+		this.jdbc.sql(this.countByState)
 			.params(params())
 			.param("createdFrom", toBatchTime(createdFrom))
-			.param("statuses", possibleStatuses(unfinished))
-			.param("states", names(unfinished))
 			.query((rs) -> {
 				counts.put(ExecutionState.valueOf(rs.getString("EXECUTION_STATE")), rs.getLong("TOTAL"));
 			});

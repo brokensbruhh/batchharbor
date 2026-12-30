@@ -105,6 +105,15 @@ abstract class AbstractExecutionQueryRepositoryTests {
 						expected.keySet().stream().filter((id) -> expected.get(id) == state).toList());
 		}
 		assertThat(this.queries.countStuck()).isEqualTo(3L);
+		Instant start = START.atZone(ZONE).toInstant();
+		Map<ExecutionState, Long> recent = this.queries.countByState(start);
+		Map<ExecutionState, Long> old = this.queries.countByState(start.plusSeconds(1));
+		for (ExecutionState state : ExecutionState.values()) {
+			long count = expected.values().stream().filter((it) -> it == state).count();
+			assertThat(recent).as("all are recent").containsEntry(state, count);
+			assertThat(old).as("all are old").containsEntry(state,
+					(state.isActive() || state == ExecutionState.STUCK) ? count : 0L);
+		}
 	}
 
 	/** A typo after a manual fix with SQL. Spring Batch cannot read such an execution at all. */
