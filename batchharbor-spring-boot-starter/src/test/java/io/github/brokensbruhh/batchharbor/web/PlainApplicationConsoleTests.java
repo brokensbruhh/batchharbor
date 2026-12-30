@@ -112,7 +112,10 @@ class PlainApplicationConsoleTests extends AbstractConsoleTests {
 		JsonNode counts = this.console.json("/overview").get("counts");
 		assertThat(counts.get("COMPLETED").asLong()).isPositive();
 		assertThat(counts.get("STUCK").asLong()).isZero();
-		assertThat(this.console.json("/jobs").valueStream().map((it) -> it.get("jobName").asString())).contains("good");
+		// The snapshot may be a second old.
+		await().untilAsserted(() -> assertThat(
+				this.console.json("/jobs").valueStream().map((it) -> it.get("jobName").asString()))
+			.contains("good"));
 	}
 
 	/** One such row used to break every page. */

@@ -36,16 +36,23 @@ class LostDatabaseConsoleTests extends AbstractConsoleTests {
 		postgres.close();
 		pool.getHikariPoolMXBean().softEvictConnections();
 
-		List<String> paths = List.of("/executions/" + id, "/executions?state=FAILED", "/overview", "/jobs", "/audit");
+		List<String> paths = List.of("/executions/" + id, "/executions?state=FAILED", "/overview", "/audit");
 		for (String path : paths) {
-			HttpResponse<String> response = this.console.get(path);
-			PlainApplicationConsoleTests.assertProblem(response, 503);
-			assertThat(ConsoleClient.parse(response).get("detail").asString())
-				.isEqualTo("BatchHarbor cannot read the database, see the application log");
+			assertDatabaseIsLost(path);
 		}
+		// LiveFeed answers these and writes about the database once.
+		assertDatabaseIsLost("/jobs");
+		assertDatabaseIsLost("/dashboard");
 
 		assertThat(output.toString().lines().filter((it) -> it.contains("ConsoleApi"))).hasSameSizeAs(paths)
 			.allMatch((it) -> it.contains("Connection is not available"));
+	}
+
+	private void assertDatabaseIsLost(String path) throws Exception {
+		HttpResponse<String> response = this.console.get(path);
+		PlainApplicationConsoleTests.assertProblem(response, 503);
+		assertThat(ConsoleClient.parse(response).get("detail").asString())
+			.isEqualTo("BatchHarbor cannot read the database, see the application log");
 	}
 
 	@Configuration

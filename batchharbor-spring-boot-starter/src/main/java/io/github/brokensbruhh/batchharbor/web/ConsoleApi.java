@@ -111,7 +111,7 @@ public class ConsoleApi {
 	}
 
 	private ServerResponse jobs() {
-		return ok(this.queries.findLatestExecutionOfEachJob().stream().map(ApiModel.Execution::of).toList());
+		return ok(this.live.jobs().stream().map(ApiModel.Execution::of).toList());
 	}
 
 	private ServerResponse executions(ServerRequest request) {
