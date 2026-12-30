@@ -15,6 +15,8 @@
   <description>The web page of BatchHarbor</description>
 
   <build>
+    <!-- There is no Java here. The sources JAR takes the web page from this folder. -->
+    <sourceDirectory>src</sourceDirectory>
     <plugins>
       <plugin>
         <!-- Downloads its own Node.js, so only a JDK is needed. To reuse the last result: -Dskip.npm -->
@@ -74,6 +76,22 @@
           </execution>
         </executions>
       </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>default-jar</id>
+            <configuration>
+              <archive>
+                <manifestEntries>
+                  <Automatic-Module-Name>io.github.brokensbruhh.batchharbor.ui</Automatic-Module-Name>
+                </manifestEntries>
+              </archive>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
   </build>
 
@@ -83,20 +101,10 @@
       <build>
         <plugins>
           <plugin>
-            <!-- There is no Java here, but Maven Central wants both files from every jar. -->
+            <!-- Maven Central wants a javadoc JAR even if there is no Java. -->
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-jar-plugin</artifactId>
             <executions>
-              <execution>
-                <id>web-sources</id>
-                <goals>
-                  <goal>jar</goal>
-                </goals>
-                <configuration>
-                  <classifier>sources</classifier>
-                  <classesDirectory>${project.basedir}/src</classesDirectory>
-                </configuration>
-              </execution>
               <execution>
                 <id>web-javadoc</id>
                 <goals>

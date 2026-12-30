@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml/badge.svg)](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.brokensbruhh/batchharbor-spring-boot-starter)](https://central.sonatype.com/artifact/io.github.brokensbruhh/batchharbor-spring-boot-starter)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.txt)
 
 [In English](README.md)
 
@@ -43,6 +43,8 @@ docker compose up --build
 ## Подключение
 
 Нужны Java 17+, Spring Boot 4.0-4.2 (Spring MVC) и PostgreSQL или MySQL. С другой базой приложение не запустится. Если в тестах у вас H2, поставьте для них `batchharbor.enabled=false`.
+
+Бесплатные обновления Spring Boot 4.0 заканчиваются 31 декабря 2026 года. BatchHarbor 0.3.x с ним ещё работает, а для 0.4.0 понадобится 4.1 или новее.
 
 Добавьте стартер из Maven Central:
 
@@ -130,4 +132,4 @@ max(batchharbor_executions_stuck) > 0
 
 ## Лицензия
 
-[Apache 2.0](LICENSE). Независимый проект, не связан с командой Spring.
+[Apache 2.0](LICENSE.txt). Независимый проект, не связан с командой Spring.

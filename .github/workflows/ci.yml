@@ -22,17 +22,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { java: 17, part: main, tests: '!*TwoJvmTests,!QueryBenchmark' }
-          - { java: 21, part: main, tests: '!*TwoJvmTests,!QueryBenchmark' }
-          - { java: 21, part: two JVMs, tests: '*TwoJvmTests' }
+          # Verify checks the coverage too, and the tests with two JVMs are too few for that.
+          - { java: 17, part: main, goal: verify, tests: '!*TwoJvmTests,!QueryBenchmark' }
+          - { java: 21, part: main, goal: verify, tests: '!*TwoJvmTests,!QueryBenchmark' }
+          - { java: 21, part: two JVMs, goal: test, tests: '*TwoJvmTests' }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
       # A release changes pom.xml and the key. The previous cache still has almost everything.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -40,10 +41,11 @@ jobs:
           key: maven-newest-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
           restore-keys: maven-newest-
       # Through sh, because Windows does not keep the executable bit.
-      - run: sh ./mvnw -B -ntp verify -Dsurefire.failIfNoSpecifiedTests=false "-Dtest=$TESTS"
+      - run: sh ./mvnw -B -ntp $GOAL -Dsurefire.failIfNoSpecifiedTests=false "-Dtest=$TESTS"
         env:
+          GOAL: ${{ matrix.goal }}
           TESTS: ${{ matrix.tests }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: test-reports-${{ matrix.java }}-${{ strategy.job-index }}
@@ -63,15 +65,15 @@ jobs:
     env:
       BOOT: ${{ matrix.boot }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           sed -i "/<artifactId>spring-boot-starter-parent</{n;s|<version>.*</version>|<version>$BOOT</version>|}" pom.xml
           grep -F "<version>$BOOT</version>" pom.xml
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -81,7 +83,7 @@ jobs:
             maven-${{ matrix.boot }}-
             maven-
       - run: sh ./mvnw -B -ntp test -Dsurefire.failIfNoSpecifiedTests=false '-Dtest=!QueryBenchmark'
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: test-reports-boot-${{ matrix.boot }}
@@ -97,19 +99,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
             ~/.m2/wrapper
           key: maven-newest-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
           restore-keys: maven-newest-
-      - run: sh ./mvnw -B -ntp verify -Prelease -Dgpg.skip=true -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SecretMaskerTests
+      - run: sh ./mvnw -B -ntp verify -Prelease -Dgpg.skip=true -Dsurefire.failIfNoSpecifiedTests=false -Dtest=SecretMaskerTests -Djacoco.haltOnFailure=false
 
   # The whole incident in a real browser, against the demo from compose.yaml.
   browser:
@@ -125,8 +127,8 @@ jobs:
     env:
       COMPOSE_FILE: ${{ matrix.files }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -142,7 +144,7 @@ jobs:
         working-directory: batchharbor-ui
       - run: docker compose logs
         if: failure()
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: browser-report-${{ matrix.database }}

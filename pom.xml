@@ -53,6 +53,9 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- Only the demo module can be run. -->
     <spring-boot.run.skip>true</spring-boot.run.skip>
+    <!-- The lowest test coverage. The modules with the Java code of the library set their own. -->
+    <coverage.lines>0</coverage.lines>
+    <coverage.branches>0</coverage.branches>
   </properties>
 
   <dependencyManagement>
@@ -81,7 +84,40 @@
   </dependencyManagement>
 
   <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <directory>${project.build.directory}/license</directory>
+      </resource>
+    </resources>
     <plugins>
+      <plugin>
+        <!-- Every JAR has the license in META-INF. It is copied first, because an IDE cannot use a resource folder outside of the module. -->
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>license</id>
+            <phase>generate-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/license/META-INF</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${maven.multiModuleProjectDirectory}</directory>
+                  <includes>
+                    <include>LICENSE.txt</include>
+                  </includes>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.jacoco</groupId>
         <artifactId>jacoco-maven-plugin</artifactId>
@@ -99,6 +135,30 @@
             <goals>
               <goal>report</goal>
             </goals>
+          </execution>
+          <execution>
+            <!-- After only a part of the tests: -Djacoco.haltOnFailure=false -->
+            <id>check</id>
+            <goals>
+              <goal>check</goal>
+            </goals>
+            <configuration>
+              <skip>${skipTests}</skip>
+              <rules>
+                <rule>
+                  <limits>
+                    <limit>
+                      <counter>LINE</counter>
+                      <minimum>${coverage.lines}</minimum>
+                    </limit>
+                    <limit>
+                      <counter>BRANCH</counter>
+                      <minimum>${coverage.branches}</minimum>
+                    </limit>
+                  </limits>
+                </rule>
+              </rules>
+            </configuration>
           </execution>
         </executions>
       </plugin>

@@ -4,7 +4,7 @@ Web console for Spring Batch: inspect failed steps, detect stuck runs, and resta
 
 [![CI](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml/badge.svg)](https://github.com/brokensbruhh/batchharbor/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.brokensbruhh/batchharbor-spring-boot-starter)](https://central.sonatype.com/artifact/io.github.brokensbruhh/batchharbor-spring-boot-starter)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.txt)
 
 [По-русски](README.ru.md)
 
@@ -43,6 +43,8 @@ Without Docker (uses embedded PostgreSQL on port `15432`, JDK 17+ required):
 ## Installation
 
 Requires Java 17+, Spring Boot 4.0-4.2 (Spring MVC), and PostgreSQL or MySQL. With any other database the application does not start. If your tests use H2, set `batchharbor.enabled=false` for them.
+
+Spring Boot 4.0 gets no free updates after December 31, 2026. BatchHarbor 0.3.x still runs on it, 0.4.0 will need 4.1 or newer.
 
 Add the starter from Maven Central:
 
@@ -162,12 +164,13 @@ max(batchharbor_executions_stuck) > 0
 
 With Spring Boot Actuator, the `batchHarbor` health contributor reports `DOWN` if this node cannot send its heartbeat or read the database. Stuck executions appear in the details and do not change the status. `management.health.batchharbor.enabled=false` turns it off.
 
-If all connections of the pool are in use, it answers in half a second with the last known numbers and stays `UP` as long as the heartbeat gets through. The `db` check of Spring Boot does wait for a connection.
+When the pool has no free connection, the check answers in half a second with the last known numbers and stays `UP` while the heartbeat still gets through. Spring Boot's own `db` check waits for a connection.
 
 ## Security
 
 - Mutating actions are disabled by default (`batchharbor.actions.enabled=false`) and refuse to activate without Spring Security.
-- Parameter values whose names match `password`, `secret`, `token`, `key`, `authorization`, `cookie`, etc. are masked in the parameter list, error messages, and persisted `FAILURE_CAUSE` (extend via `batchharbor.masking.additional-keys`). In every text, audit `REASON` included, it also hides credentials in URLs, signatures of temporary links (Azure, Amazon S3, Google Cloud), JWT, `Authorization` and `Cookie` headers, and values like `password=`, `secret=` and `token=`. Masking won't catch everything, so don't put secrets in job parameters or audit reasons.
+- If the name of a job parameter contains `password`, `secret`, `token`, `key`, `authorization`, `cookie` or a similar word, its value is masked in the parameter list, in error messages and in the stored `FAILURE_CAUSE`. Add your own words with `batchharbor.masking.additional-keys`.
+- Other parameter values, error messages and audit reasons are cleaned of passwords in URLs, signatures of temporary links (Azure, Amazon S3, Google Cloud), JWTs, `Authorization` and `Cookie` headers, and pairs like `password=...`. Masking cannot catch everything, so don't put secrets in job parameters or audit reasons.
 - Without Spring Security, anyone with network access to the app can view the console.
 - All UI assets and fonts are bundled in the JAR with a strict CSP (no external requests).
 
@@ -183,7 +186,7 @@ If all connections of the pool are in use, it answers in half a second with the 
 - A node is considered dead after `batchharbor.heartbeat.stale-after` (default `60s`). If a node stalls longer than that (e.g. long GC pause or network partition) and resumes, recovering and restarting its job can duplicate work.
 - If the database server disappears without closing its connections, for example during a failover, BatchHarbor gives up its own queries within 40 seconds. Spring Batch waits forever, and so may a pool other than HikariCP when it checks a connection, unless you set `socketTimeout` in the JDBC URL.
 - After a database outage nodes have `heartbeat.stale-after` to report again. A console started right after the outage does not know about it and may show live jobs as `STUCK` until their next heartbeat.
-- With remote partitioning or remote chunking, only the node that started the job has a heartbeat. If it dies, the job is `STUCK` even if remote workers are still busy. Recover asks for confirmation if a step was saved after the node died, but a worker that has not saved anything since then is not noticed.
+- With remote partitioning or remote chunking, BatchHarbor watches only the node that started the job. If that node dies, the job becomes `STUCK` even while remote workers are still running. Recover asks for confirmation if a step was updated after the node died, but it cannot know about a worker that has saved nothing since then.
 - When all pooled connections are in use, the heartbeat waits for the pool and then opens one short-lived connection. This works with HikariCP, and only if `heartbeat.interval` plus the pool's `connection-timeout` is less than `heartbeat.stale-after` (the defaults are 10, 30 and 60 seconds). With other pools, keep a connection free: a `Tasklet` holds one until it returns.
 - Does not launch new job instances or manage cron schedules.
 
@@ -226,4 +229,4 @@ Planned next: launching jobs with parameters, duration trends, failure webhooks.
 
 ## License
 
-[Apache 2.0](LICENSE). Independent project, not affiliated with the Spring team.
+[Apache 2.0](LICENSE.txt). Independent project, not affiliated with the Spring team.
