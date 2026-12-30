@@ -437,6 +437,34 @@ it('explains a run whose end was not saved', async () => {
   expect(settle.querySelector('.tape-silence')).toBeNull()
 })
 
+const manager = (name: string) =>
+  step(name, {
+    status: 'FAILED',
+    exitMessage:
+      'org.springframework.batch.core.job.JobExecutionException: Partition handler returned an unsuccessful step\n\tat A.java',
+  })
+
+it('names every step with an error of its own', async () => {
+  runs[6] = failedImport({
+    steps: [
+      manager('sync'),
+      step('part:a'),
+      step('part:b', { id: 2, status: 'FAILED', exitMessage: 'supplier is down' }),
+      step('sendReport', { id: 3, status: 'FAILED', exitMessage: 'no mail server' }),
+    ],
+  })
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Error in part:b, sendReport' })).toBeTruthy()
+})
+
+it('blames the step that starts partitions if they are fine', async () => {
+  runs[6] = failedImport({
+    steps: [step('sync', { status: 'FAILED', exitMessage: 'Timeout occurred before all partitions returned' }), step('part:a'), step('part:b')],
+  })
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Error in sync' })).toBeTruthy()
+})
+
 it('tells a step from its partitions with the same name', async () => {
   const user = userEvent.setup()
   const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -455,11 +483,7 @@ it('tells a step from its partitions with the same name', async () => {
 it('opens partitions on demand', async () => {
   const user = userEvent.setup()
   runs[6] = failedImport({
-    steps: [
-      step('sync', { status: 'FAILED', exitMessage: 'manager' }),
-      step('part:a'),
-      step('part:b', { status: 'FAILED', exitMessage: 'supplier is down' }),
-    ],
+    steps: [manager('sync'), step('part:a'), step('part:b', { status: 'FAILED', exitMessage: 'supplier is down' })],
   })
   render(<App />)
   expect(await screen.findByRole('heading', { name: 'Error in part:b' })).toBeTruthy()
