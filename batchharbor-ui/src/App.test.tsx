@@ -248,6 +248,49 @@ it('connects again, and keeps the last data when the server is gone', async () =
   expect(screen.getByRole('rowheader', { name: 'buildReports' })).toBeTruthy()
 })
 
+it('asks a server that is gone less and less often, and a new one as usual', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  answer = () => {
+    throw new TypeError('Failed to fetch')
+  }
+  render(<App />)
+  await screen.findByRole('alert')
+  await vi.advanceTimersByTimeAsync(5 * 60_000)
+  // After 5, 10, 20, 40 and then 60 seconds, a quarter more or less.
+  for (const path of ['events', 'dashboard', 'session']) {
+    expect(count(path), path).toBeGreaterThan(6)
+    expect(count(path), path).toBeLessThan(12)
+  }
+
+  answer = (path) => (path.endsWith('events') ? json({}, 503) : api(path))
+  await vi.advanceTimersByTimeAsync(75_000)
+  expect(await screen.findByText('Live')).toBeTruthy()
+  const before = count('dashboard')
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(count('dashboard') - before).toBeGreaterThan(9)
+})
+
+it('asks often again when the user comes back to the tab', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  answer = () => {
+    throw new TypeError('Failed to fetch')
+  }
+  render(<App />)
+  await screen.findByRole('alert')
+  await vi.advanceTimersByTimeAsync(5 * 60_000)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  requests = []
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(requests).toEqual([])
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.advanceTimersByTimeAsync(20_000)
+  // At once, then after 5 and 10 seconds, a quarter more or less.
+  expect([count('session'), count('dashboard')]).toEqual([3, 3])
+  hidden.mockRestore()
+})
+
 it('says when the server cannot read the database', async () => {
   render(<App />)
   await screen.findByText('Live')

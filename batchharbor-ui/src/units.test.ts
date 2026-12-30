@@ -2,10 +2,11 @@ import { parseRoute } from './route'
 import { runFingerprint } from './RunPage'
 import { stepState, toRows } from './steps'
 import { STATES, type Dashboard, type Execution, type Step } from './api'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { needAttention } from './ListPage'
 import { NO_FILTERS, parseHash, toHash, toQuery } from './filters'
 import { formatDuration, formatStart } from './format'
+import { retryDelay } from './retry'
 import { chooseSpan, toBar } from './Tape'
 
 const NOW = Date.parse('2026-12-22T12:00:00Z')
@@ -203,6 +204,14 @@ it('only different partitions are one row, and the steps keep their order', () =
 it('shows a run with 200,000 partitions', () => {
   const steps = Array.from({ length: 200_000 }, (_, id) => step(`sync:p${id}`, { id }))
   expect(toRows({ execution: execution({}), doneEarlier: [], steps })[0]).toMatchObject({ read: 2_000_000, durationMs: 10_000 })
+})
+
+it('asks a silent server less and less often', () => {
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  expect([1, 2, 3, 4, 5, 6, 2000].map(retryDelay)).toEqual([5000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000])
+  random.mockReturnValue(0)
+  expect(retryDelay(1)).toBe(3750)
+  random.mockRestore()
 })
 
 it('20,000 partitions in random order do not freeze the page', () => {

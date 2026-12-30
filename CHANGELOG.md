@@ -24,6 +24,7 @@
 - The page of a run with more than 100,000 partitions opens. The browser used to run out of stack, and the page stayed empty.
 - A step that a flow runs twice is two rows in the table of steps, even if its name has a colon. It used to look like two partitions. If a step is called like its partitions, their rows are no longer mixed up when the page is updated.
 - The error of a run names every step with an error of its own. If a partition had failed too, the other steps were left out.
+- While the server does not answer, an open page asks it less and less often: after 5, 10, 20, 40 and then 60 seconds. It used to ask every 5 seconds.
 
 ## [0.3.1] - 2026-12-30
 
