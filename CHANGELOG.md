@@ -27,6 +27,7 @@
 - While the server does not answer, an open page asks it less and less often: after 5, 10, 20, 40 and then 60 seconds. It used to ask every 5 seconds.
 - After the dialog of an action is closed, the page no longer asks for its result. A screen reader announces a new warning in the dialog.
 - After the last click on `Show more` the keyboard focus goes to the first new partition. It used to be lost together with the button.
+- On a phone the table of steps has no gap in place of an unknown duration.
 
 ## [0.3.1] - 2026-12-30
 
