@@ -31,6 +31,7 @@
 
 ### Changed
 - The JARs contain the license: `META-INF/LICENSE.txt`.
+- The JARs have stable names for the Java module system: `io.github.brokensbruhh.batchharbor.core`, `.starter` and `.ui`. The names used to come from the file names.
 
 ## [0.3.1] - 2026-12-30
 
