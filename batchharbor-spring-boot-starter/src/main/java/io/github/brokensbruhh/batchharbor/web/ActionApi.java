@@ -64,8 +64,11 @@ public class ActionApi {
 
 	ServerResponse session(ServerRequest request) {
 		String denial = this.access.actionDenial(request);
+		// Spring Security keeps the token in the HTTP session and would create one for every request
+		// without a cookie.
+		ApiModel.Csrf csrf = (denial == null) ? CsrfTokens.of(request) : null;
 		return JsonResponses.ok(new ApiModel.Session(request.principal().map(Principal::getName).orElse(null),
-				denial == null, denial, CsrfTokens.of(request)));
+				denial == null, denial, csrf));
 	}
 
 	/** Decisions of the policy, corrected for the rights of this user. */

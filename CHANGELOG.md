@@ -4,6 +4,8 @@
 
 ### Security
 - An action is accepted only if the `Sec-Fetch-Site` header is missing or says that the request comes from the same origin. Only the exact values `cross-site` and `same-site` used to be rejected.
+- `GET /api/session` gives the CSRF token only to users who can act. If the application lets everybody open the console, every such request without a cookie used to create an HTTP session.
+- Before signing in, the console no longer tells the names of its roles.
 
 ### Fixed
 - On MySQL the filter by a frequent job no longer reads and sorts all its executions. With 1,000,000 executions in the database it took 3.6 s, now 3 ms.

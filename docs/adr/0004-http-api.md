@@ -19,6 +19,8 @@ An action needs the `Idempotency-Key` header, and a page of another site can sen
 
 So an action is also rejected if the `Sec-Fetch-Site` header is anything but `same-origin` or `none`. Browsers send this header over HTTPS and to localhost, and a page cannot change it. Comparing `Origin` with the address of the server would work over plain HTTP too, but behind a proxy these are often different.
 
+`GET /session` is open to everybody, because the page has to know who has signed in. It returns the CSRF token only to a user who can act. Spring Security keeps the token in the HTTP session, so a robot without cookies would create a new session with every request.
+
 ## Secret masking
 
 - Parameter values are masked when their name matches `password`, `secret`, `token`, `key`, `credential`, etc., or any substring configured in `batchharbor.masking.additional-keys`.

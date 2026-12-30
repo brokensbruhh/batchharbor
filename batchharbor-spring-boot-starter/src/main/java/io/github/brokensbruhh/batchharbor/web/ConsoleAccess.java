@@ -15,13 +15,16 @@ import org.springframework.web.servlet.function.ServerRequest;
 public record ConsoleAccess(boolean secured, String viewerRole, String operatorRole,
 		@Nullable String actionsDisabledReason) {
 
+	private static final String SIGN_IN = "Sign in to use BatchHarbor";
+
 	/** Returns the denial reason for read access, or null if permitted. */
 	@Nullable String viewDenial(ServerRequest request) {
 		// The host application may have left the console open to everybody, so check the role here.
 		if (!this.secured || hasRole(request, this.viewerRole) || hasRole(request, this.operatorRole)) {
 			return null;
 		}
-		return "BatchHarbor requires the role " + this.viewerRole + " or " + this.operatorRole;
+		return request.principal().isEmpty() ? SIGN_IN
+				: "BatchHarbor requires the role " + this.viewerRole + " or " + this.operatorRole;
 	}
 
 	/** Returns the denial reason for mutating actions, or null if permitted. */
@@ -29,7 +32,10 @@ public record ConsoleAccess(boolean secured, String viewerRole, String operatorR
 		if (this.actionsDisabledReason != null) {
 			return this.actionsDisabledReason;
 		}
-		return hasRole(request, this.operatorRole) ? null : "Actions require the role " + this.operatorRole;
+		if (hasRole(request, this.operatorRole)) {
+			return null;
+		}
+		return request.principal().isEmpty() ? SIGN_IN : "Actions require the role " + this.operatorRole;
 	}
 
 	private static boolean hasRole(ServerRequest request, String role) {
