@@ -52,14 +52,14 @@ docker compose up --build
 <dependency>
   <groupId>io.github.brokensbruhh</groupId>
   <artifactId>batchharbor-spring-boot-starter</artifactId>
-  <version>0.3.1</version>
+  <version>0.3.2</version>
 </dependency>
 ```
 
 Для Gradle:
 
 ```kotlin
-implementation("io.github.brokensbruhh:batchharbor-spring-boot-starter:0.3.1")
+implementation("io.github.brokensbruhh:batchharbor-spring-boot-starter:0.3.2")
 ```
 
 Для локальной разработки включите создание таблиц:

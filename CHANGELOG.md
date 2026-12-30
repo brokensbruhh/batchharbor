@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-30
+
+Nothing to do when updating from 0.3.1: the tables and the settings are the same.
+
 ### Changed
 - The JARs contain the license: `META-INF/LICENSE.txt`.
 - The JARs have stable names for the Java module system: `io.github.brokensbruhh.batchharbor.core`, `.starter` and `.ui`. The names used to come from the file names.
@@ -185,7 +189,8 @@ Initial release:
 - `batchharbor-ui`: embedded React console with the timeline tape, needs-attention filter, run details (with collapsed partitions and earlier attempts), confirmation dialogs, and audit log.
 - `batchharbor-demo`: demo app with five incident scenarios, Docker Compose setups for PostgreSQL and MySQL, two-JVM integration tests, Playwright E2E tests, and 100k-run benchmarks.
 
-[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/brokensbruhh/batchharbor/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/brokensbruhh/batchharbor/compare/v0.2.2...v0.2.3

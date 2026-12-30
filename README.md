@@ -52,14 +52,14 @@ Add the starter from Maven Central:
 <dependency>
   <groupId>io.github.brokensbruhh</groupId>
   <artifactId>batchharbor-spring-boot-starter</artifactId>
-  <version>0.3.1</version>
+  <version>0.3.2</version>
 </dependency>
 ```
 
 With Gradle:
 
 ```kotlin
-implementation("io.github.brokensbruhh:batchharbor-spring-boot-starter:0.3.1")
+implementation("io.github.brokensbruhh:batchharbor-spring-boot-starter:0.3.2")
 ```
 
 Enable table creation (for dev/local setups):
