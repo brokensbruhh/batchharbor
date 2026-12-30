@@ -25,6 +25,20 @@ class OutagesTests {
 		assertThat(allowedAt(460)).isEqualTo(60);
 	}
 
+	@Test
+	void forgetsOnlyTheAttemptThatSucceededInTheEnd() {
+		this.outages.failed(seconds(100));
+		this.outages.forget(seconds(100));
+		this.outages.ended(seconds(130));
+		assertThat(allowedAt(130)).isEqualTo(60);
+
+		this.outages.failed(seconds(200));
+		this.outages.failed(seconds(240));
+		this.outages.forget(seconds(240));
+		this.outages.ended(seconds(250));
+		assertThat(allowedAt(250)).isEqualTo(60 + 50);
+	}
+
 	/** The database works 30 seconds of every 50. */
 	@Test
 	void countsOnlyTheOutagesWhenTheyRepeat() {

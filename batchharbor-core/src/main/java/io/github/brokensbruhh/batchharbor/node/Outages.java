@@ -33,6 +33,13 @@ class Outages {
 		}
 	}
 
+	/** The same attempt has succeeded without the pool, so the database works. */
+	synchronized void forget(long attemptStart) {
+		if (this.start != null && this.start == attemptStart) {
+			this.start = null;
+		}
+	}
+
 	synchronized void ended(long now) {
 		if (this.start != null) {
 			this.past.addFirst(new Outage(this.start, now));

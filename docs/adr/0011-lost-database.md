@@ -10,10 +10,12 @@ When the database is back, the last heartbeat of every node is older than `stale
 
 `NodeHeartbeat` remembers when its own heartbeats failed and adds that time to `stale-after` (`allowedSilence()`). The extra time is dropped once the database has worked for `stale-after`. The state of the runs, the actions, the metrics and the health check use the same number.
 
+- An outage begins as soon as the pool fails. The heartbeat tries a direct connection after that, and without the database this may take 30 seconds more. If it was counted only in the end, the live nodes looked dead for a few seconds after an outage of about a minute.
 - A node that had been silent for `stale-after` before the outage stays dead.
 - A node that dies during the outage is noticed up to `stale-after` later.
 - If the database fails again and again, only the failures are added up. A dead node is still noticed after `stale-after` of working time in total.
 - Waiting for a busy connection pool is not an outage as long as the heartbeat gets through a direct connection (see [ADR 0005](0005-actions.md)). Jobs may keep the pool busy for hours, and dead nodes have to be noticed all the same.
+- If a heartbeat was late for another reason, for example because of a long GC pause, the log says that other nodes could consider this one dead.
 - A console that has never written a heartbeat, for example because its database user may only read, judges by `stale-after` alone.
 - A console that starts right after the outage does not know about it. Waiting for `stale-after` after every start was rejected: when the only node crashes and starts again, its old job would look `RUNNING` for one more minute.
 

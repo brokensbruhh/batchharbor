@@ -4,12 +4,17 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.RecoverableDataAccessException;
 import org.springframework.jdbc.BadSqlGrammarException;
@@ -82,7 +87,8 @@ class NodeHeartbeatTests {
 	}
 
 	@Test
-	void doesNotCountTheTimeWithoutTheDatabase() throws InterruptedException {
+	@ExtendWith(OutputCaptureExtension.class)
+	void doesNotCountTheTimeWithoutTheDatabase(CapturedOutput output) throws InterruptedException {
 		AtomicBoolean down = databaseThatMayGoDown();
 		Duration staleAfter = Duration.ofSeconds(1);
 		NodeHeartbeat heartbeat = new NodeHeartbeat(this.repository, Duration.ofMillis(50), staleAfter);
@@ -92,14 +98,15 @@ class NodeHeartbeatTests {
 
 			down.set(true);
 			await().until(() -> heartbeat.lastError() != null);
-			Thread.sleep(400);
-			assertThat(heartbeat.allowedSilence()).isGreaterThanOrEqualTo(Duration.ofMillis(1400));
+			Thread.sleep(1100);
+			assertThat(heartbeat.allowedSilence()).isGreaterThanOrEqualTo(Duration.ofMillis(2100));
 
 			down.set(false);
 			await().until(() -> heartbeat.lastError() == null);
 			assertThat(heartbeat.allowedSilence()).as("the others may not have written yet")
-				.isGreaterThanOrEqualTo(Duration.ofMillis(1400));
+				.isGreaterThanOrEqualTo(Duration.ofMillis(2100));
 			await().atMost(Duration.ofSeconds(5)).until(() -> heartbeat.allowedSilence().equals(staleAfter));
+			assertThat(output).doesNotContain("could consider this one dead");
 		}
 		finally {
 			heartbeat.stop();
@@ -118,7 +125,49 @@ class NodeHeartbeatTests {
 		try {
 			heartbeat.start();
 			await().until(() -> this.direct.size() > 3);
-			assertThat(heartbeat.allowedSilence()).isEqualTo(Duration.ofMillis(100));
+			await().until(() -> heartbeat.allowedSilence().equals(Duration.ofMillis(100)));
+		}
+		finally {
+			heartbeat.stop();
+		}
+	}
+
+	/** Waiting for the pool and then for a direct connection may take as long as {@code staleAfter}. */
+	@Test
+	void theOutageBeginsBeforeTheDirectConnectionFails() {
+		AtomicBoolean down = databaseThatMayGoDown();
+		Duration staleAfter = Duration.ofMillis(100);
+		CompletableFuture<Boolean> connected = new CompletableFuture<>();
+		NodeHeartbeat heartbeat = new NodeHeartbeat(this.repository, Duration.ofMillis(20), staleAfter,
+				(nodeId, hostName) -> {
+					this.direct.add(nodeId);
+					return connected.join();
+				});
+		try {
+			heartbeat.start();
+			down.set(true);
+			await().until(() -> !this.direct.isEmpty());
+			assertThat(heartbeat.allowedSilence()).isGreaterThan(staleAfter);
+		}
+		finally {
+			connected.complete(false);
+			heartbeat.stop();
+		}
+	}
+
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void saysThatTheOthersCouldConsiderThisNodeDead(CapturedOutput output) {
+		AtomicBoolean busy = databaseThatMayGoDown();
+		NodeHeartbeat heartbeat = new NodeHeartbeat(this.repository, Duration.ofMillis(20), Duration.ofMillis(100),
+				(nodeId, hostName) -> {
+					LockSupport.parkNanos(Duration.ofMillis(200).toNanos());
+					return true;
+				});
+		try {
+			heartbeat.start();
+			busy.set(true);
+			await().untilAsserted(() -> assertThat(output).contains("could consider this one dead"));
 		}
 		finally {
 			heartbeat.stop();

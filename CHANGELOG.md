@@ -10,6 +10,8 @@
 - A browser that stops reading, for example on a laptop that went to sleep, no longer delays the shutdown of the application: 38 s -> 1 s. After 10 seconds it is disconnected, and 32 such browsers no longer stop the updates for the others.
 - If the database server disappears without closing its connections, the queries of BatchHarbor end with every connection pool. It used to work only with HikariCP.
 - If the result of an action cannot be saved, BatchHarbor tries less and less often, from every 2 seconds to once a minute. After a minute the log explains why the execution is still locked. This was visible only at the `DEBUG` level.
+- After an outage of about a minute the live nodes no longer look dead for a few seconds. The heartbeat counted the outage only after it had tried both the pool and a direct connection.
+- The log warns if a heartbeat was so late that other nodes could consider this one dead.
 
 ## [0.3.1] - 2026-12-30
 
