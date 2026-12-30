@@ -44,6 +44,6 @@ When a connection breaks, the heartbeat is sent at once over a direct one, as if
 
 The default settings leave enough time for all this: 10 seconds of `interval` and 40 of waiting are less than the 60 of `stale-after`. When PostgreSQL 17 and MySQL 8.4 were killed in the middle of the heartbeats and started again at another address, the live nodes were silent for up to 40 seconds.
 
-The second limit is set only for HikariCP, which resets it before the application gets the connection. Other pools may not do that, and a long query of a job would break. Spring Batch takes its connections from the pool itself, so its queries have no limit either. `socketTimeout` in the JDBC URL helps in both cases.
+Before the connection returns to the pool, it gets its former timeout back, so that a long query of a job does not break. HikariCP resets it too, but other pools may not. They may also wait forever when they check a connection, because the limit is set after the pool has given it out. Spring Batch takes its connections from the pool directly, so its queries have no limit at all. `socketTimeout` in the JDBC URL helps in both cases.
 
 `VanishedDatabaseTests` puts a network between the pool and PostgreSQL that loses its connections in the middle of a heartbeat.

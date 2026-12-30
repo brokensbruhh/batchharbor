@@ -8,6 +8,7 @@
 - If the list of jobs cannot be read in 10 seconds, the page shows the jobs of the newest executions and tries again in 5 minutes. It used to show an error and to repeat the same scan at once.
 - The daily cleanup of old records searches the table once. It used to start from the beginning for every 1,000 deleted rows: 79 s -> 3 s for 200,000 rows on MySQL.
 - A browser that stops reading, for example on a laptop that went to sleep, no longer delays the shutdown of the application: 38 s -> 1 s. After 10 seconds it is disconnected, and 32 such browsers no longer stop the updates for the others.
+- If the database server disappears without closing its connections, the queries of BatchHarbor end with every connection pool. It used to work only with HikariCP.
 
 ## [0.3.1] - 2026-12-30
 
