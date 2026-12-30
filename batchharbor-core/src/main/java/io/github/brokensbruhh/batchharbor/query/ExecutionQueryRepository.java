@@ -49,6 +49,10 @@ public class ExecutionQueryRepository {
 	/** After this time the database cancels a query of the console. */
 	public static final Duration QUERY_TIMEOUT = Duration.ofSeconds(10);
 
+	/** The status alone gives these states, the node does not change them. */
+	private static final Set<ExecutionState> SAME_AS_STATUS = EnumSet.of(ExecutionState.COMPLETED,
+			ExecutionState.FAILED, ExecutionState.ABANDONED);
+
 	private final JdbcClient jdbc;
 
 	private final TransactionTemplate snapshot;
@@ -70,6 +74,8 @@ public class ExecutionQueryRepository {
 	private final String stuck;
 
 	private final String countByState;
+
+	private final String selectIds;
 
 	private final String selectSummary;
 
@@ -110,6 +116,7 @@ public class ExecutionQueryRepository {
 				+ " AS EXECUTION_STATE, COUNT(*) AS TOTAL" + fromExecutions() + " WHERE " + needsNode
 				+ " AND (e.CREATE_TIME >= :createdFrom OR " + this.state
 				+ " IN ('RUNNING', 'STOPPING', 'STUCK')) GROUP BY EXECUTION_STATE";
+		this.selectIds = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID AS ID";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
 		// would have to sort the whole history to return one page.
 		this.selectSummary = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID, e.JOB_INSTANCE_ID, i.JOB_NAME, "
@@ -132,15 +139,28 @@ public class ExecutionQueryRepository {
 		if (size < 1 || size > MAX_PAGE_SIZE) {
 			throw new IllegalArgumentException("Page size must be between 1 and " + MAX_PAGE_SIZE);
 		}
+		String from = " FROM " + this.tables.jobExecution() + " e";
 		List<String> conditions = new ArrayList<>();
 		Map<String, Object> params = params();
+		if (!filter.states().isEmpty()) {
+			// The first condition lets the database use an index on STATUS.
+			String statuses = "e.STATUS IN (" + literals(possibleStatuses(filter.states())) + ")";
+			conditions.add(filter.states().contains(ExecutionState.UNKNOWN) ? "(" + statuses
+					+ " OR e.STATUS IS NULL OR e.STATUS NOT IN ("
+					+ literals(possibleStatuses(EnumSet.allOf(ExecutionState.class))) + "))" : statuses);
+			if (!SAME_AS_STATUS.containsAll(filter.states())) {
+				from = fromExecutions();
+				conditions.add(this.state + " IN (" + literals(filter.states()) + ")");
+			}
+		}
+		if (filter.jobName() != null) {
+			from += " LEFT JOIN " + this.tables.jobInstance() + " i ON i.JOB_INSTANCE_ID = e.JOB_INSTANCE_ID";
+			conditions.add("i.JOB_NAME = :jobName");
+			params.put("jobName", filter.jobName());
+		}
 		if (cursor != null) {
 			conditions.add("e.JOB_EXECUTION_ID < :cursor");
 			params.put("cursor", cursor);
-		}
-		if (filter.jobName() != null) {
-			conditions.add("i.JOB_NAME = :jobName");
-			params.put("jobName", filter.jobName());
 		}
 		if (filter.createdFrom() != null) {
 			conditions.add("e.CREATE_TIME >= :createdFrom");
@@ -150,20 +170,13 @@ public class ExecutionQueryRepository {
 			conditions.add("e.CREATE_TIME < :createdTo");
 			params.put("createdTo", toBatchTime(filter.createdTo()));
 		}
-		if (!filter.states().isEmpty()) {
-			// The first condition lets the database use an index on STATUS.
-			conditions.add(filter.states().contains(ExecutionState.UNKNOWN)
-					? "(e.STATUS IN (:statuses) OR e.STATUS IS NULL OR e.STATUS NOT IN (:allStatuses))"
-					: "e.STATUS IN (:statuses)");
-			conditions.add(this.state + " IN (:states)");
-			params.put("statuses", possibleStatuses(filter.states()));
-			params.put("allStatuses", possibleStatuses(EnumSet.allOf(ExecutionState.class)));
-			params.put("states", names(filter.states()));
-		}
 		params.put("limit", size + 1);
 		String where = conditions.isEmpty() ? "" : " WHERE " + String.join(" AND ", conditions);
+		// The page is cut before the other columns are read: the database may have to sort the ids.
 		List<ExecutionSummary> rows = this.jdbc
-			.sql(this.selectSummary + where + " ORDER BY e.JOB_EXECUTION_ID DESC LIMIT :limit")
+			.sql(this.selectSummary + " JOIN (" + this.selectIds + from + where
+					+ " ORDER BY e.JOB_EXECUTION_ID DESC LIMIT :limit) page ON page.ID = e.JOB_EXECUTION_ID "
+					+ "ORDER BY e.JOB_EXECUTION_ID DESC")
 			.params(params)
 			.query((rs, rowNum) -> toSummary(rs))
 			.list();
@@ -470,15 +483,13 @@ public class ExecutionQueryRepository {
 		return BatchStatus.UNKNOWN;
 	}
 
-	private static Set<String> possibleStatuses(Set<ExecutionState> states) {
-		return states.stream()
-			.flatMap((it) -> it.possibleStatuses().stream())
-			.map(BatchStatus::name)
-			.collect(Collectors.toSet());
+	private static Set<BatchStatus> possibleStatuses(Set<ExecutionState> states) {
+		return states.stream().flatMap((it) -> it.possibleStatuses().stream()).collect(Collectors.toSet());
 	}
 
-	private static Set<String> names(Set<ExecutionState> states) {
-		return states.stream().map(ExecutionState::name).collect(Collectors.toSet());
+	/** Not parameters: PostgreSQL may reuse a plan made without their values, and it is a bad one here. */
+	private static String literals(Set<? extends Enum<?>> values) {
+		return values.stream().map((it) -> "'" + it.name() + "'").sorted().collect(Collectors.joining(", "));
 	}
 
 	private Map<String, Long> findLatestIdsSince(long fromId) {

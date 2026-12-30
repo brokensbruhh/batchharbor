@@ -104,6 +104,10 @@ abstract class AbstractExecutionQueryRepositoryTests {
 				.containsExactlyInAnyOrderElementsOf(
 						expected.keySet().stream().filter((id) -> expected.get(id) == state).toList());
 		}
+		Set<ExecutionState> mixed = EnumSet.of(ExecutionState.FAILED, ExecutionState.STUCK, ExecutionState.UNKNOWN);
+		assertThat(list(new ExecutionFilter(null, mixed, null, null))).extracting(ExecutionSummary::id)
+			.containsExactlyInAnyOrderElementsOf(
+					expected.keySet().stream().filter((id) -> mixed.contains(expected.get(id))).toList());
 		assertThat(this.queries.countStuck()).isEqualTo(3L);
 		Instant start = START.atZone(ZONE).toInstant();
 		Map<ExecutionState, Long> recent = this.queries.countByState(start);
