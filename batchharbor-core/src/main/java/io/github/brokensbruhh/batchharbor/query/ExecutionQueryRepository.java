@@ -124,7 +124,7 @@ public class ExecutionQueryRepository {
 				+ " AS EXECUTION_STATE, COUNT(*) AS TOTAL" + fromExecutions() + " WHERE " + needsNode
 				+ " AND (e.CREATE_TIME >= :createdFrom OR " + this.state
 				+ " IN ('RUNNING', 'STOPPING', 'STUCK')) GROUP BY EXECUTION_STATE";
-		this.selectIds = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID AS ID";
+		this.selectIds = "SELECT " + dialect.keepOrderHint() + dialect.straightJoin() + "e.JOB_EXECUTION_ID AS ID";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
 		// would have to sort the whole history to return one page.
 		this.selectSummary = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID, e.JOB_INSTANCE_ID, i.JOB_NAME, "
