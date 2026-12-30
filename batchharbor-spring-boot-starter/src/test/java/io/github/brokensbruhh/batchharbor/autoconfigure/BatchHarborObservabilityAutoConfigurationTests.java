@@ -169,6 +169,7 @@ class BatchHarborObservabilityAutoConfigurationTests {
 		ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
 		NodeRepository nodes = mock(NodeRepository.class);
 		given(queries.countStuck()).willThrow(new IllegalStateException("db down"));
+		given(nodes.countLiveNodes(any())).willThrow(new IllegalStateException("db down"));
 
 		SimpleMeterRegistry registry = new SimpleMeterRegistry();
 		BatchHarborMetrics metrics = new BatchHarborMetrics(queries, nodes, null, mock(NodeHeartbeat.class));
@@ -226,7 +227,9 @@ class BatchHarborObservabilityAutoConfigurationTests {
 
 		given(heartbeat.lastBeatAt()).willReturn(NOW.minusSeconds(5));
 		given(nodes.countLiveNodes(Duration.ofSeconds(90))).willThrow(new IllegalStateException("db down"));
-		Health dbDown = indicator.health();
+		// The first one remembers its answer for two seconds.
+		Health dbDown = new BatchHarborHealthIndicator(heartbeat, nodes, queries, Clock.fixed(NOW, ZoneOffset.UTC))
+			.health();
 		assertThat(dbDown.getStatus()).isEqualTo(Status.DOWN);
 		assertThat(dbDown.getDetails()).containsKey("error")
 			.containsEntry("heartbeatError", "connection timeout");

@@ -24,6 +24,8 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 @Timeout(20)
 class BatchHarborHealthIndicatorTests {
@@ -36,8 +38,14 @@ class BatchHarborHealthIndicatorTests {
 
 	private final CountDownLatch connection = new CountDownLatch(1);
 
+	private final ExecutionQueryRepository queries = mock(ExecutionQueryRepository.class);
+
+	private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+
+	/** Asks the database every time. */
 	private final BatchHarborHealthIndicator indicator = new BatchHarborHealthIndicator(this.heartbeat, this.nodes,
-			mock(ExecutionQueryRepository.class), Clock.fixed(NOW, ZoneOffset.UTC));
+			this.queries, this.clock,
+			new CachedQuery.Timing(Duration.ZERO, Duration.ofMillis(500), Duration.ofMinutes(1)));
 
 	@BeforeEach
 	void heartbeatWorks() {
@@ -68,6 +76,19 @@ class BatchHarborHealthIndicatorTests {
 		this.connection.countDown();
 		await().atMost(Duration.ofSeconds(5))
 			.untilAsserted(() -> assertThat(this.indicator.health().getDetails()).containsEntry("liveNodes", 3L));
+	}
+
+	/** Anyone may be able to call the health endpoint, as often as they like. */
+	@Test
+	void askingOftenDoesNotLoadTheDatabase() {
+		given(this.nodes.countLiveNodes(any())).willReturn(2L);
+		BatchHarborHealthIndicator indicator = new BatchHarborHealthIndicator(this.heartbeat, this.nodes, this.queries,
+				this.clock);
+		for (int i = 0; i < 5; i++) {
+			assertThat(indicator.health().getDetails()).containsEntry("liveNodes", 2L);
+		}
+		verify(this.nodes, times(1)).countLiveNodes(any());
+		indicator.destroy();
 	}
 
 	@Test

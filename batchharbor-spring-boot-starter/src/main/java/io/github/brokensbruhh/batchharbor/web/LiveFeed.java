@@ -3,16 +3,18 @@ package io.github.brokensbruhh.batchharbor.web;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -56,8 +58,6 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 	private static final int MAX_CLIENTS = 200;
 
-	private static final int SENDER_THREADS = 32;
-
 	/** Cap DB polling duty cycle to at most 10% (rest = 9x query time). */
 	private static final int REST_FACTOR = 9;
 
@@ -66,6 +66,12 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 	/** Bound fallback /dashboard wait time so slow DB queries cannot exhaust HTTP threads. */
 	private static final Duration MAX_WAIT = Duration.ofSeconds(3);
+
+	/** How long a shutdown waits for the messages that are being sent. */
+	private static final Duration LAST_SEND = Duration.ofSeconds(1);
+
+	/** For all stuck clients together. Tomcat needs less than a millisecond for each of them. */
+	private static final Duration INTERRUPT_TIME = Duration.ofMillis(50);
 
 	private final Supplier<Dashboard> source;
 
@@ -82,8 +88,9 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 	/** The only thread that reads the database and decides what to send. */
 	private final ScheduledThreadPoolExecutor poller = new ScheduledThreadPoolExecutor(1, threads("batchharbor-live"));
 
-	/** Bounded sender pool so slow clients cannot block others or exhaust threads. */
-	private final ThreadPoolExecutor senders;
+	/** A client never has more than one task here, and one more interrupts the stuck clients. */
+	private final ThreadPoolExecutor senders = new ThreadPoolExecutor(0, Integer.MAX_VALUE, 30, TimeUnit.SECONDS,
+			new SynchronousQueue<>(), numberedThreads("batchharbor-live-send"));
 
 	private volatile boolean stopped;
 
@@ -107,8 +114,8 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 	private long readNanos;
 
 	public LiveFeed(Supplier<Dashboard> source, Clock clock) {
-		this(source, clock, new Timing(Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofMinutes(5)),
-				MAX_CLIENTS);
+		this(source, clock, new Timing(Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofMinutes(5),
+				Duration.ofSeconds(10)), MAX_CLIENTS);
 	}
 
 	LiveFeed(Supplier<Dashboard> source, Clock clock, Timing timing) {
@@ -120,12 +127,8 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		this.clock = clock;
 		this.timing = timing;
 		this.maxClients = maxClients;
-		this.senders = new ThreadPoolExecutor(SENDER_THREADS, SENDER_THREADS, 30, TimeUnit.SECONDS,
-				new LinkedBlockingQueue<>(Math.max(maxClients, MAX_CLIENTS) * 2),
-				numberedThreads("batchharbor-live-send"));
 		this.poller.setKeepAliveTime(30, TimeUnit.SECONDS);
 		this.poller.allowCoreThreadTimeOut(true);
-		this.senders.allowCoreThreadTimeOut(true);
 	}
 
 	private static ThreadFactory threads(String name) {
@@ -155,18 +158,8 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		try {
 			// The timeout is only a safety net, streams end earlier.
 			sseResponse = ServerResponse.sse((sse) -> {
-				Client client = new Client(new SseConnection(sse));
 				handedOff.set(true);
-				try {
-					sse.onComplete(() -> release(client));
-					sse.onTimeout(client::close);
-					sse.onError((ex) -> release(client));
-					attach(client);
-				}
-				catch (Throwable ex) {
-					release(client);
-					throw ex;
-				}
+				open(sse);
 			}, this.timing.maxAge().multipliedBy(2));
 		}
 		catch (Throwable ex) {
@@ -176,6 +169,22 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 			throw ex;
 		}
 		return new ReservedStreamResponse(sseResponse, handedOff);
+	}
+
+	void open(ServerResponse.SseBuilder sse) {
+		Client client = new Client(new SseConnection(sse));
+		// Before the callbacks: they remove the client if the request ends at once.
+		this.clients.add(client);
+		try {
+			sse.onComplete(client::requestEnded);
+			sse.onTimeout(client::close);
+			sse.onError((ex) -> client.requestEnded());
+			attach(client);
+		}
+		catch (Throwable ex) {
+			client.requestEnded();
+			throw ex;
+		}
 	}
 
 	/** Returns the current shared snapshot for polling fallback clients. */
@@ -218,17 +227,19 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		if (!tryReserveSlot()) {
 			if (this.stopped) {
 				Client client = new Client(connection);
-				client.released.set(true);
+				client.released = true;
 				client.close();
 				return client;
 			}
 			throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Live updates are not available now");
 		}
-		return attach(new Client(connection));
+		Client client = new Client(connection);
+		this.clients.add(client);
+		attach(client);
+		return client;
 	}
 
-	private Client attach(Client client) {
-		this.clients.add(client);
+	private void attach(Client client) {
 		try {
 			this.poller.execute(() -> {
 				if (this.polling) {
@@ -245,7 +256,6 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		if (this.stopped) {
 			client.close();
 		}
-		return client;
 	}
 
 	private boolean tryReserveSlot() {
@@ -267,13 +277,6 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		}
 	}
 
-	private void release(Client client) {
-		this.clients.remove(client);
-		if (client.released.compareAndSet(false, true)) {
-			this.activeClients.decrementAndGet();
-		}
-	}
-
 	private void poll() {
 		this.polling = !this.clients.isEmpty();
 		if (!this.polling) {
@@ -282,6 +285,7 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		try {
 			refresh();
 			this.clients.forEach(this::serve);
+			disconnectStuckClients();
 		}
 		finally {
 			if (!this.stopped && !this.poller.isShutdown()) {
@@ -364,15 +368,51 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		}
 	}
 
+	/** On another thread, because a server may ignore the interrupts and the poller has to go on. */
+	private void disconnectStuckClients() {
+		long now = System.nanoTime();
+		List<Client> stuck = this.clients.stream().filter((it) -> it.isStuck(now)).toList();
+		if (!stuck.isEmpty()) {
+			stuck.forEach(Client::close);
+			this.senders.execute(() -> interrupt(stuck, INTERRUPT_TIME));
+		}
+	}
+
+	/**
+	 * Ends the writes to browsers that do not read. A single interrupt is not enough: Tomcat
+	 * ignores it while it waits and fails only if the thread is interrupted again before the next
+	 * attempt to write.
+	 */
+	private static void interrupt(Collection<Client> clients, Duration limit) {
+		List<Client> stuck = new ArrayList<>(clients);
+		long start = System.nanoTime();
+		do {
+			stuck.removeIf((it) -> !it.interruptSender());
+			Thread.onSpinWait();
+		}
+		while (!stuck.isEmpty() && System.nanoTime() - start < limit.toNanos());
+	}
+
 	@Override
 	public void start() {
 		this.stopped = false;
 	}
 
+	/** The web server stops next and waits for every open request. */
 	@Override
 	public void stop() {
 		this.stopped = true;
 		this.clients.forEach(Client::close);
+		long start = System.nanoTime();
+		try {
+			while (!this.clients.isEmpty() && System.nanoTime() - start < LAST_SEND.toNanos()) {
+				Thread.sleep(10);
+			}
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+		interrupt(this.clients, LAST_SEND);
 	}
 
 	@Override
@@ -390,14 +430,16 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 		}
+		this.senders.shutdownNow();
 	}
 
 	/**
 	 * @param interval base delay between DB polls
 	 * @param idle max silence before sending a keepalive event
 	 * @param maxAge max stream lifetime before forcing reconnect and re-auth
+	 * @param maxSend how long a client may take one message
 	 */
-	record Timing(Duration interval, Duration idle, Duration maxAge) {
+	record Timing(Duration interval, Duration idle, Duration maxAge, Duration maxSend) {
 	}
 
 	private record Row(long id, ExecutionState state, @Nullable Object startedAt, @Nullable Object endedAt,
@@ -490,8 +532,6 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 		private final Connection connection;
 
-		private final AtomicBoolean released = new AtomicBoolean();
-
 		private final long connectedAt = System.nanoTime();
 
 		private long offeredAt = this.connectedAt;
@@ -502,9 +542,15 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 		private boolean sending;
 
+		private @Nullable Thread sender;
+
+		private long sendingSince;
+
 		private boolean closing;
 
 		private boolean closed;
+
+		private boolean released;
 
 		private Client(Connection connection) {
 			this.connection = connection;
@@ -534,10 +580,9 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		}
 
 		void close() {
-			release(this);
 			boolean closeConnection;
 			synchronized (this) {
-				if (this.closed) {
+				if (this.closing || this.closed) {
 					return;
 				}
 				this.next = null;
@@ -549,6 +594,28 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 			}
 		}
 
+		private synchronized void requestEnded() {
+			this.next = null;
+			this.closing = true;
+			this.closed = true;
+			if (!this.sending) {
+				release();
+			}
+		}
+
+		private synchronized boolean isStuck(long now) {
+			return this.sender != null && now - this.sendingSince > LiveFeed.this.timing.maxSend().toNanos();
+		}
+
+		/** @return false if its thread is free */
+		private synchronized boolean interruptSender() {
+			if (this.sender == null) {
+				return false;
+			}
+			this.sender.interrupt();
+			return true;
+		}
+
 		private boolean scheduleSendLocked() {
 			if (this.sending) {
 				return false;
@@ -558,11 +625,12 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 				LiveFeed.this.senders.execute(this::sendAll);
 				return false;
 			}
-			catch (RejectedExecutionException ex) {
+			catch (RejectedExecutionException | OutOfMemoryError ex) {
+				// Shutting down, or the system gives no more threads.
 				this.sending = false;
 				this.closing = true;
 				this.closed = true;
-				release(this);
+				release();
 				return true;
 			}
 		}
@@ -574,12 +642,7 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 					switch (step.type()) {
 						case SEND -> this.connection.send(JsonResponses.MAPPER.writeValueAsString(step.message()));
 						case CLOSE -> {
-							try {
-								closeConnectionQuietly();
-							}
-							finally {
-								finishSend();
-							}
+							finish();
 							return;
 						}
 						case DONE -> {
@@ -588,19 +651,19 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 					}
 				}
 			}
-			catch (IOException ex) {
-				// The console is closed. The server ends the request by itself.
+			catch (IOException | RuntimeException ex) {
 				logger.debug("SSE client disconnected", ex);
-				abort();
+				finish();
 			}
-			catch (RuntimeException ex) {
-				logger.debug("SSE send failed", ex);
-				abort();
-				closeConnectionQuietly();
+			catch (Error ex) {
+				finish();
+				throw ex;
 			}
 		}
 
 		private synchronized Step nextStep() {
+			this.sender = Thread.currentThread();
+			this.sendingSince = System.nanoTime();
 			if (this.next != null) {
 				ApiModel.Update message = this.next;
 				this.next = null;
@@ -610,20 +673,37 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 				this.closed = true;
 				return Step.CLOSE;
 			}
+			this.sender = null;
 			this.sending = false;
+			if (this.closed) {
+				release();
+			}
 			return Step.DONE;
 		}
 
-		private synchronized void finishSend() {
-			this.sending = false;
+		private void finish() {
+			try {
+				closeConnectionQuietly();
+			}
+			finally {
+				synchronized (this) {
+					this.next = null;
+					this.closing = true;
+					this.closed = true;
+					this.sender = null;
+					this.sending = false;
+					release();
+				}
+			}
 		}
 
-		private synchronized void abort() {
-			this.next = null;
-			this.closing = true;
-			this.closed = true;
-			this.sending = false;
-			release(this);
+		/** Not before the thread leaves: a stuck one would no longer count. */
+		private void release() {
+			if (!this.released) {
+				this.released = true;
+				LiveFeed.this.clients.remove(this);
+				LiveFeed.this.activeClients.decrementAndGet();
+			}
 		}
 
 		private void closeConnectionQuietly() {

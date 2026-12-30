@@ -106,17 +106,16 @@ public class NodeHeartbeat implements SmartLifecycle {
 	private void beat() {
 		long start = System.nanoTime();
 		try {
-			send();
+			send(start);
 			this.outages.ended(System.nanoTime());
-			this.lastBeatAt = Instant.now();
+			Instant now = Instant.now();
+			checkSilence(now);
+			this.lastBeatAt = now;
 			this.lastError = null;
 		}
 		catch (Throwable ex) {
 			this.lastError = reasonOf(ex);
-			// If it has never worked, the user of the database probably has no right to write.
-			if (this.lastBeatAt != null) {
-				this.outages.failed(start);
-			}
+			failed(start);
 			// Any uncaught throwable, including an Error, cancels the scheduled task.
 			logger.warn("BatchHarbor heartbeat failed: " + this.lastError + ((ex instanceof BadSqlGrammarException)
 					? ". If BatchHarbor has no tables yet, set batchharbor.schema.initialize=true or run the script"
@@ -125,16 +124,35 @@ public class NodeHeartbeat implements SmartLifecycle {
 		}
 	}
 
-	private void send() {
+	private void checkSilence(Instant now) {
+		Instant last = this.lastBeatAt;
+		if (last != null && Duration.between(last, now).compareTo(allowedSilence()) > 0) {
+			logger.warn("BatchHarbor sent no heartbeat for " + Duration.between(last, now).toSeconds()
+					+ " seconds, so other nodes could consider this one dead. If this happens again, increase"
+					+ " batchharbor.heartbeat.stale-after (" + this.staleAfter + ")");
+		}
+	}
+
+	private void failed(long start) {
+		// If it has never worked, the user of the database probably has no right to write.
+		if (this.lastBeatAt != null) {
+			this.outages.failed(start);
+		}
+	}
+
+	private void send(long start) {
 		try {
 			this.repository.heartbeat(this.nodeId, this.hostName);
 		}
 		catch (TransactionException | DataAccessResourceFailureException | RecoverableDataAccessException ex) {
+			// Without the database a direct connection may take longer than the others may be silent.
+			failed(start);
 			// There is no connection, or it broke. stop() interrupts a thread that waits for one.
 			if (this.fallback == null || Thread.currentThread().isInterrupted()
 					|| !this.fallback.heartbeat(this.nodeId, this.hostName)) {
 				throw ex;
 			}
+			this.outages.forget(start);
 			logger.warn("BatchHarbor could not use the connection pool and sent the heartbeat over a direct connection: "
 					+ ex.getMostSpecificCause().getMessage());
 		}

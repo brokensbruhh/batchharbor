@@ -47,6 +47,11 @@ final class CachedQuery<T> {
 		this.reader.allowCoreThreadTimeOut(true);
 	}
 
+	/** Starts a new reading if the last answer is old, but does not wait for it. */
+	void refresh() {
+		reading();
+	}
+
 	Answer<T> get() {
 		Reading reading = reading();
 		long left = this.timing.patience().toNanos() - (System.nanoTime() - reading.startedAt());

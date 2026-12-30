@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLFeatureNotSupportedException;
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
 
 import javax.sql.DataSource;
 
@@ -16,10 +18,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,9 +65,12 @@ class NetworkTimeoutDataSourceTests {
 		this.pool.close();
 	}
 
-	@Test
-	void theApplicationGetsTheConnectionWithoutTheTimeout() throws Exception {
+	@ParameterizedTest
+	@NullSource
+	@ValueSource(strings = "SELECT 1")
+	void theApplicationGetsTheConnectionWithoutTheTimeout(String testQuery) throws Exception {
 		this.pool.setMaximumPoolSize(1);
+		this.pool.setConnectionTestQuery(testQuery);
 		try (Connection connection = NetworkTimeoutDataSource.wrap(new DelegatingDataSource(this.pool), QUERY_TIMEOUT)
 			.getConnection()) {
 			assertThat(connection.getNetworkTimeout()).isEqualTo(15_000);
@@ -73,11 +80,40 @@ class NetworkTimeoutDataSourceTests {
 		}
 	}
 
-	/** They may give the connection to the application with the timeout. */
 	@Test
-	void leavesOtherPoolsAlone() {
-		DataSource other = this.postgres.getPostgresDatabase();
-		assertThat(NetworkTimeoutDataSource.wrap(other, QUERY_TIMEOUT)).isSameAs(other);
+	void aPoolThatResetsNothingGetsTheFormerTimeoutBack() throws Exception {
+		try (Connection physical = this.postgres.getPostgresDatabase().getConnection()) {
+			physical.setNetworkTimeout(Runnable::run, 60_000);
+			DataSource other = new DelegatingDataSource(new SingleConnectionDataSource(physical, true));
+
+			Connection connection = NetworkTimeoutDataSource.wrap(other, QUERY_TIMEOUT).getConnection();
+			assertThat(physical.getNetworkTimeout()).isEqualTo(15_000);
+			connection.close();
+			assertThat(physical.getNetworkTimeout()).isEqualTo(60_000);
+
+			// Someone else may already use it.
+			physical.setNetworkTimeout(Runnable::run, 5_000);
+			connection.close();
+			assertThat(physical.getNetworkTimeout()).isEqualTo(5_000);
+		}
+	}
+
+	/** Pools and wrappers keep connections in collections. */
+	@Test
+	void aConnectionIsEqualOnlyToItself() throws Exception {
+		DataSource ours = NetworkTimeoutDataSource.wrap(this.pool, QUERY_TIMEOUT);
+		try (Connection first = ours.getConnection(); Connection second = ours.getConnection()) {
+			assertThat(first).isEqualTo(first).isNotEqualTo(second).isNotEqualTo(null).hasSameHashCodeAs(first);
+			assertThat(new HashSet<>(List.of(first, second))).contains(first, second);
+			assertThat(first).asString().contains("HikariProxyConnection");
+		}
+	}
+
+	/** Spring asks it whether to close the connection. */
+	@Test
+	void leavesASmartDataSourceAlone() {
+		SingleConnectionDataSource single = new SingleConnectionDataSource();
+		assertThat(NetworkTimeoutDataSource.wrap(single, QUERY_TIMEOUT)).isSameAs(single);
 	}
 
 	@ParameterizedTest

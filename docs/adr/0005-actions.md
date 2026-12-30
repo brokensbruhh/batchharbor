@@ -31,7 +31,7 @@ Execution sequence:
 - If deserializing step metadata fails (e.g. missing class on this node), the same rules apply: a warning says that the steps could not be read, instead of silently assuming no tasklets.
 - On startup, `heartbeat.stale-after` must be at least `2 * heartbeat.interval` so live nodes are never misclassified as dead between beats.
 - Audit and heartbeat writes run in dedicated `TransactionTemplate` transactions so `auto-commit=false` pools do not silently drop writes.
-- The heartbeat uses the application pool. If the pool gives no connection, the heartbeat copies the HikariCP settings (`HikariConfig.copyStateTo`), opens one connection, updates `HEARTBEAT_AT` and closes it. A permanent connection was rejected because it occupies the database all the time. `DataSourceBuilder.derivedFrom` was rejected because it loses the schema and driver properties and fails with a routing data source.
+- The heartbeat uses the application pool. If the pool gives no connection, the heartbeat copies the HikariCP settings (`HikariConfig.copyStateTo`), opens one connection, updates `HEARTBEAT_AT` and closes it. A permanent connection was rejected because it occupies the database all the time, and a direct heartbeat takes only 35 ms, at most once every 40 seconds with the default settings. `DataSourceBuilder.derivedFrom` was rejected because it loses the schema and driver properties and fails with a routing data source.
 
 ## Concurrent schema initialization
 

@@ -32,7 +32,9 @@ public class BatchHarborMetrics implements MeterBinder, ActionService.ActionList
 
 	private final Set<MeterRegistry> registries = ConcurrentHashMap.newKeySet();
 
-	private final CachedQuery<Counts> counts;
+	private final CachedQuery<Long> stuckExecutions;
+
+	private final CachedQuery<Long> liveNodes;
 
 	public BatchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes,
 			@Nullable IntSupplier openStreams, NodeHeartbeat heartbeat) {
@@ -42,17 +44,18 @@ public class BatchHarborMetrics implements MeterBinder, ActionService.ActionList
 	BatchHarborMetrics(ExecutionQueryRepository queries, NodeRepository nodes, @Nullable IntSupplier openStreams,
 			NodeHeartbeat heartbeat, CachedQuery.Timing timing) {
 		this.openStreams = openStreams;
-		this.counts = new CachedQuery<>("batchharbor-metrics",
-				() -> new Counts(queries.countStuck(), nodes.countLiveNodes(heartbeat.allowedSilence())), timing);
+		this.stuckExecutions = new CachedQuery<>("batchharbor-metrics-stuck", () -> queries.countStuck(), timing);
+		this.liveNodes = new CachedQuery<>("batchharbor-metrics-nodes",
+				() -> nodes.countLiveNodes(heartbeat.allowedSilence()), timing);
 	}
 
 	@Override
 	public void bindTo(MeterRegistry registry) {
 		this.registries.add(registry);
-		Gauge.builder("batchharbor.executions.stuck", this, BatchHarborMetrics::stuckExecutions)
+		Gauge.builder("batchharbor.executions.stuck", this, (it) -> it.valueOf(it.stuckExecutions))
 			.description("Unfinished job executions whose node stopped sending heartbeats or whose end was not saved")
 			.register(registry);
-		Gauge.builder("batchharbor.nodes.alive", this, BatchHarborMetrics::aliveNodes)
+		Gauge.builder("batchharbor.nodes.alive", this, (it) -> it.valueOf(it.liveNodes))
 			.description("Nodes with a fresh heartbeat")
 			.register(registry);
 		if (this.openStreams != null) {
@@ -81,22 +84,18 @@ public class BatchHarborMetrics implements MeterBinder, ActionService.ActionList
 		}
 	}
 
-	private double stuckExecutions() {
-		Counts counts = this.counts.get().value();
-		return (counts != null) ? counts.stuck() : Double.NaN;
-	}
-
-	private double aliveNodes() {
-		Counts counts = this.counts.get().value();
-		return (counts != null) ? counts.alive() : Double.NaN;
+	private double valueOf(CachedQuery<Long> query) {
+		// Both start here, so that the second gauge does not wait after the first one.
+		this.stuckExecutions.refresh();
+		this.liveNodes.refresh();
+		Long value = query.get().value();
+		return (value != null) ? value.doubleValue() : Double.NaN;
 	}
 
 	@Override
 	public void destroy() {
-		this.counts.close();
-	}
-
-	private record Counts(long stuck, long alive) {
+		this.stuckExecutions.close();
+		this.liveNodes.close();
 	}
 
 }
