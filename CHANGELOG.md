@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+- The JARs contain the license: `META-INF/LICENSE.txt`.
+- The JARs have stable names for the Java module system: `io.github.brokensbruhh.batchharbor.core`, `.starter` and `.ui`. The names used to come from the file names.
+
+### Deprecated
+- Spring Boot 4.0. Its free updates end on December 31, 2026. BatchHarbor 0.3.x still runs on it, 0.4.0 will need 4.1 or newer.
+
 ### Security
 - An action is accepted only if the `Sec-Fetch-Site` header is missing or says that the request comes from the same origin. Only the exact values `cross-site` and `same-site` used to be rejected.
 - `GET /api/session` gives the CSRF token only to users who can act. If the application lets everybody open the console, every such request without a cookie used to create an HTTP session.
@@ -28,10 +35,6 @@
 - After the dialog of an action is closed, the page no longer asks for its result. A screen reader announces a new warning in the dialog.
 - After the last click on `Show more` the keyboard focus goes to the first new partition. It used to be lost together with the button.
 - On a phone the table of steps has no gap in place of an unknown duration.
-
-### Changed
-- The JARs contain the license: `META-INF/LICENSE.txt`.
-- The JARs have stable names for the Java module system: `io.github.brokensbruhh.batchharbor.core`, `.starter` and `.ui`. The names used to come from the file names.
 
 ## [0.3.1] - 2026-12-30
 

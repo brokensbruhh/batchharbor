@@ -44,6 +44,8 @@ docker compose up --build
 
 Нужны Java 17+, Spring Boot 4.0-4.2 (Spring MVC) и PostgreSQL или MySQL. С другой базой приложение не запустится. Если в тестах у вас H2, поставьте для них `batchharbor.enabled=false`.
 
+Бесплатные обновления Spring Boot 4.0 заканчиваются 31 декабря 2026 года. BatchHarbor 0.3.x с ним ещё работает, а для 0.4.0 понадобится 4.1 или новее.
+
 Добавьте стартер из Maven Central:
 
 ```xml

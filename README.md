@@ -44,6 +44,8 @@ Without Docker (uses embedded PostgreSQL on port `15432`, JDK 17+ required):
 
 Requires Java 17+, Spring Boot 4.0-4.2 (Spring MVC), and PostgreSQL or MySQL. With any other database the application does not start. If your tests use H2, set `batchharbor.enabled=false` for them.
 
+Spring Boot 4.0 gets no free updates after December 31, 2026. BatchHarbor 0.3.x still runs on it, 0.4.0 will need 4.1 or newer.
+
 Add the starter from Maven Central:
 
 ```xml
