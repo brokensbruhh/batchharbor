@@ -13,10 +13,10 @@ import javax.sql.DataSource;
 public enum DatabaseDialect {
 
 	POSTGRESQL("postgresql", "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')",
-			"EXTRACT(EPOCH FROM ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - n.HEARTBEAT_AT)) * 1000", ""),
+			"EXTRACT(EPOCH FROM ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - n.HEARTBEAT_AT)) * 1000", "", ""),
 
 	MYSQL("mysql", "UTC_TIMESTAMP(3)", "TIMESTAMPDIFF(MICROSECOND, n.HEARTBEAT_AT, UTC_TIMESTAMP(3)) / 1000",
-			"/*+ NO_BNL() */ ");
+			"/*+ NO_BNL() */ ", "STRAIGHT_JOIN ");
 
 	private final String id;
 
@@ -26,11 +26,14 @@ public enum DatabaseDialect {
 
 	private final String keepOrderHint;
 
-	DatabaseDialect(String id, String utcNow, String heartbeatAgeMillis, String keepOrderHint) {
+	private final String straightJoin;
+
+	DatabaseDialect(String id, String utcNow, String heartbeatAgeMillis, String keepOrderHint, String straightJoin) {
 		this.id = id;
 		this.utcNow = utcNow;
 		this.heartbeatAgeMillis = heartbeatAgeMillis;
 		this.keepOrderHint = keepOrderHint;
+		this.straightJoin = straightJoin;
 	}
 
 	public String schemaLocation() {
@@ -53,6 +56,14 @@ public enum DatabaseDialect {
 	 */
 	public String keepOrderHint() {
 		return this.keepOrderHint;
+	}
+
+	/**
+	 * Goes after the hint. MySQL may begin with all instances of a frequent job and sort their
+	 * executions, although the newest ones are at the end of the first table.
+	 */
+	public String straightJoin() {
+		return this.straightJoin;
 	}
 
 	public static DatabaseDialect detect(DataSource dataSource) {

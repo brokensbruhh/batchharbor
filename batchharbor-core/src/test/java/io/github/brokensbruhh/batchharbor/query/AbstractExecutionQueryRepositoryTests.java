@@ -1,6 +1,7 @@
 package io.github.brokensbruhh.batchharbor.query;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
@@ -11,6 +12,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,12 +32,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
 import org.springframework.batch.core.BatchStatus;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -104,7 +112,20 @@ abstract class AbstractExecutionQueryRepositoryTests {
 				.containsExactlyInAnyOrderElementsOf(
 						expected.keySet().stream().filter((id) -> expected.get(id) == state).toList());
 		}
+		Set<ExecutionState> mixed = EnumSet.of(ExecutionState.FAILED, ExecutionState.STUCK, ExecutionState.UNKNOWN);
+		assertThat(list(new ExecutionFilter(null, mixed, null, null))).extracting(ExecutionSummary::id)
+			.containsExactlyInAnyOrderElementsOf(
+					expected.keySet().stream().filter((id) -> mixed.contains(expected.get(id))).toList());
 		assertThat(this.queries.countStuck()).isEqualTo(3L);
+		Instant start = START.atZone(ZONE).toInstant();
+		Map<ExecutionState, Long> recent = this.queries.countByState(start);
+		Map<ExecutionState, Long> old = this.queries.countByState(start.plusSeconds(1));
+		for (ExecutionState state : ExecutionState.values()) {
+			long count = expected.values().stream().filter((it) -> it == state).count();
+			assertThat(recent).as("all are recent").containsEntry(state, count);
+			assertThat(old).as("all are old").containsEntry(state,
+					(state.isActive() || state == ExecutionState.STUCK) ? count : 0L);
+		}
 	}
 
 	/** A typo after a manual fix with SQL. Spring Batch cannot read such an execution at all. */
@@ -191,6 +212,41 @@ abstract class AbstractExecutionQueryRepositoryTests {
 			.extracting(ExecutionSummary::id)
 			.containsExactly(wanted);
 		assertThat(list(new ExecutionFilter("' OR '1'='1", Set.of(), null, null))).isEmpty();
+	}
+
+	/** A job with up to 1000 instances is found by them, other jobs by reading the history from the end. */
+	@Test
+	void jobFilterWorksForFewAndForManyInstances() {
+		long rare = this.batch.execution("rare", "FAILED");
+		this.batch.executions("frequent", 1000);
+		assertThat(countPages("frequent")).isEqualTo(1000);
+		long failed = this.batch.execution("frequent", "FAILED");
+		this.batch.executions("other", 1);
+
+		assertThat(countPages("frequent")).isEqualTo(1001);
+		assertThat(list(new ExecutionFilter("frequent", Set.of(), null, null)).get(0).id()).isEqualTo(failed);
+		assertThat(list(new ExecutionFilter("frequent", Set.of(ExecutionState.FAILED), null, null)))
+			.extracting(ExecutionSummary::id)
+			.containsExactly(failed);
+		assertThat(list(new ExecutionFilter("rare", Set.of(), null, null))).extracting(ExecutionSummary::id)
+			.containsExactly(rare);
+	}
+
+	private int countPages(String jobName) {
+		Set<Long> ids = new HashSet<>();
+		int rows = 0;
+		Long cursor = null;
+		do {
+			Page<ExecutionSummary> page = this.queries.findExecutions(new ExecutionFilter(jobName, Set.of(), null, null),
+					cursor, 200);
+			assertThat(page.items()).extracting(ExecutionSummary::jobName).containsOnly(jobName);
+			page.items().forEach((it) -> ids.add(it.id()));
+			rows += page.items().size();
+			cursor = page.nextCursor();
+		}
+		while (cursor != null);
+		assertThat(ids).as("no row comes twice").hasSize(rows);
+		return rows;
 	}
 
 	@Test
@@ -449,26 +505,7 @@ abstract class AbstractExecutionQueryRepositoryTests {
 	@Test
 	void dashboardReaderHandlesEmptyDatabaseAndResyncsAfterInterval() {
 		AtomicReference<Instant> now = new AtomicReference<>(NOW);
-		Clock clock = new Clock() {
-			@Override
-			public ZoneId getZone() {
-				return ZoneOffset.UTC;
-			}
-
-			@Override
-			public Clock withZone(ZoneId zone) {
-				return this;
-			}
-
-			@Override
-			public Instant instant() {
-				return now.get();
-			}
-		};
-		ExecutionQueryRepository repo = new ExecutionQueryRepository(dataSource(),
-				DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX), OWN_TABLES, ZONE,
-				HEARTBEAT, clock);
-		ExecutionQueryRepository.DashboardReader reader = repo.dashboardReader();
+		ExecutionQueryRepository.DashboardReader reader = reader(dataSource(), now);
 		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
 		JdbcTemplate jdbc = new JdbcTemplate(dataSource());
 
@@ -493,6 +530,157 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		now.set(NOW.plus(Duration.ofMinutes(5)));
 		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::id)
 			.containsExactly(100_000L, 105_000L, first);
+	}
+
+	/** On a very long history or a slow disk. The page used to stay empty and the scan started again at once. */
+	@Test
+	void dashboardWorksWhenTheFullScanTakesTooLong() {
+		execution(1, "retired");
+		execution(500_000, "import");
+		AtomicReference<Instant> now = new AtomicReference<>(NOW);
+		SlowQuery slow = SlowQuery.fullScan(dataSource());
+		ExecutionQueryRepository.DashboardReader reader = reader(slow, now);
+		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
+
+		Dashboard first = reader.read(since);
+		assertThat(first.jobs()).extracting(ExecutionSummary::jobName).containsExactly("import");
+		assertThat(first.counts()).containsEntry(ExecutionState.COMPLETED, 2L);
+		assertThat(reader.read(since).jobs()).hasSize(1);
+		assertThat(slow.runs).as("not repeated at once").hasValue(1);
+
+		slow.enabled = false;
+		now.set(now.get().plus(Duration.ofMinutes(5)));
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::jobName).containsExactly("import", "retired");
+
+		// A long time without an open console.
+		execution(700_000, "retired");
+		execution(1_000_000, "import");
+		slow.enabled = true;
+		now.set(now.get().plus(Duration.ofMinutes(5)));
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::id).containsExactly(1_000_000L, 700_000L);
+		deleteExecution(700_000);
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::jobName).containsExactly("import");
+		assertThat(reader.read(since).jobs()).hasSize(1);
+		assertThat(slow.runs).as("one per interval and one after the deletion").hasValue(4);
+	}
+
+	/** The next read used to search the whole history, and here that is too slow. */
+	@Test
+	void dashboardReadsOnlyNewIdsAfterTheNewestExecutionIsDeleted() {
+		execution(1, "retired");
+		execution(500_000, "import");
+		ExecutionQueryRepository.DashboardReader reader = reader(SlowQuery.fullScan(dataSource()),
+				new AtomicReference<>(NOW));
+		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
+
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::jobName).containsExactly("import");
+		deleteExecution(500_000);
+		assertThat(reader.read(since).jobs()).isEmpty();
+		assertThat(reader.read(since).jobs()).as("the old job is found by the next full scan").isEmpty();
+	}
+
+	/** The old jobs used to disappear for 5 minutes, and the slow counts were read twice in a row. */
+	@Test
+	void slowCountsDoNotShortenTheListOfJobs() {
+		execution(1, "retired");
+		execution(500_000, "import");
+		SlowQuery scan = SlowQuery.fullScan(dataSource());
+		scan.enabled = false;
+		SlowQuery counts = new SlowQuery(scan, "AND (e.STATUS IS NULL", "AND ");
+		ExecutionQueryRepository.DashboardReader reader = reader(counts, new AtomicReference<>(NOW));
+		Instant since = START.atZone(ZONE).toInstant().minus(1, ChronoUnit.DAYS);
+
+		assertThatExceptionOfType(QueryTimeoutException.class).isThrownBy(() -> reader.read(since));
+		assertThat(counts.runs).hasValue(1);
+
+		counts.enabled = false;
+		assertThat(reader.read(since).jobs()).extracting(ExecutionSummary::jobName).containsExactly("import", "retired");
+		assertThat(scan.runs).as("the found jobs are not lost").hasValue(1);
+	}
+
+	private void execution(long id, String jobName) {
+		long created = this.batch.execution(jobName, "COMPLETED");
+		new JdbcTemplate(dataSource()).update("UPDATE " + PREFIX + "JOB_EXECUTION SET JOB_EXECUTION_ID = ? "
+				+ "WHERE JOB_EXECUTION_ID = ?", id, created);
+	}
+
+	private void deleteExecution(long id) {
+		new JdbcTemplate(dataSource())
+			.update("DELETE FROM " + PREFIX + "JOB_EXECUTION WHERE JOB_EXECUTION_ID = ?", id);
+	}
+
+	private static ExecutionQueryRepository.DashboardReader reader(DataSource dataSource, AtomicReference<Instant> now) {
+		Clock clock = new Clock() {
+			@Override
+			public ZoneId getZone() {
+				return ZoneOffset.UTC;
+			}
+
+			@Override
+			public Clock withZone(ZoneId zone) {
+				return this;
+			}
+
+			@Override
+			public Instant instant() {
+				return now.get();
+			}
+		};
+		return new ExecutionQueryRepository(dataSource, DatabaseDialect.detect(dataSource), new BatchTables(PREFIX),
+				OWN_TABLES, ZONE, HEARTBEAT, clock)
+			.dashboardReader();
+	}
+
+	/** Makes one query sleep until the database cancels it after a second. */
+	private static final class SlowQuery extends DelegatingDataSource {
+
+		private final AtomicInteger runs = new AtomicInteger();
+
+		private final String marker;
+
+		private final String slow;
+
+		private volatile boolean enabled = true;
+
+		/**
+		 * @param marker the part of the query before which it sleeps
+		 * @param condition the beginning of the condition that sleeps
+		 */
+		private SlowQuery(DataSource dataSource, String marker, String condition) {
+			super(dataSource);
+			this.marker = marker;
+			this.slow = condition + ((DatabaseDialect.detect(dataSource) == DatabaseDialect.MYSQL) ? "SLEEP(30) = 0 "
+					: "pg_sleep(30) IS NOT NULL ") + marker;
+		}
+
+		private static SlowQuery fullScan(DataSource dataSource) {
+			return new SlowQuery(dataSource, "GROUP BY li.JOB_NAME", "WHERE ");
+		}
+
+		@Override
+		public Connection getConnection() throws SQLException {
+			Connection real = super.getConnection();
+			Connection connection = mock(Connection.class, delegatesTo(real));
+			doAnswer((call) -> {
+				String sql = call.getArgument(0);
+				if (!sql.contains(this.marker)) {
+					return real.prepareStatement(sql);
+				}
+				this.runs.incrementAndGet();
+				if (!this.enabled) {
+					return real.prepareStatement(sql);
+				}
+				PreparedStatement statement = real.prepareStatement(sql.replace(this.marker, this.slow));
+				PreparedStatement impatient = mock(PreparedStatement.class, delegatesTo(statement));
+				doAnswer((timeout) -> {
+					statement.setQueryTimeout(1);
+					return null;
+				}).when(impatient).setQueryTimeout(anyInt());
+				return impatient;
+			}).when(connection).prepareStatement(anyString());
+			return connection;
+		}
+
 	}
 
 	/** Otherwise the counts would contradict the list below them. */
@@ -611,12 +799,15 @@ abstract class AbstractExecutionQueryRepositoryTests {
 		}
 		jdbc.batchUpdate("INSERT INTO ACME.BATCHHARBOR_EXECUTION_NODE (JOB_EXECUTION_ID, NODE_ID, FINISHED_AT) "
 				+ "VALUES (?, ?, TIMESTAMP '2020-01-01 00:00:00')", rows);
+		this.batch.node(1_999_999, 5, true);
+		this.batch.node(2_002_600, 5, true);
 
 		new NodeCleanup(dataSource(), DatabaseDialect.detect(dataSource()), new BatchTables(PREFIX),
 				OWN_TABLES, Duration.ofDays(30))
 			.clean();
 
-		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ACME.BATCHHARBOR_EXECUTION_NODE", Integer.class)).isZero();
+		assertThat(jdbc.queryForList("SELECT JOB_EXECUTION_ID FROM ACME.BATCHHARBOR_EXECUTION_NODE", Long.class))
+			.containsExactlyInAnyOrder(1_999_999L, 2_002_600L);
 	}
 
 	/** The search and the deletion are two transactions, and a sleeping laptop may wake up between them. */

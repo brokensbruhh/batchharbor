@@ -10,6 +10,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -34,11 +35,15 @@ import static org.mockito.Mockito.mock;
 
 /**
  * Not a part of the build. Run with {@code mvnw test -pl batchharbor-core -Dtest=QueryBenchmark}.
- * One year of history: 100,000 executions, 10 steps and 3 parameters each.
+ * One year of history: 100,000 executions, 10 steps and 3 parameters each. For a longer one add
+ * {@code -Dbench.executions=1000000}, it needs a few minutes and 5 GB of disk. Half of the history
+ * is one frequent job, and one rare job ran only long ago.
  */
 class QueryBenchmark {
 
-	private static final int EXECUTIONS = 100_000;
+	private static final int EXECUTIONS = Integer.getInteger("bench.executions", 100_000);
+
+	private static final int SECONDS_BETWEEN = 365 * 24 * 3600 / EXECUTIONS;
 
 	private static final int RUNS = 15;
 
@@ -46,7 +51,7 @@ class QueryBenchmark {
 	void postgres() throws IOException {
 		try (EmbeddedPostgres postgres = EmbeddedPostgres.start()) {
 			run("PostgreSQL", postgres.getPostgresDatabase(), "generate_series(1, %d) AS s(N)",
-					"(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')", "%s - N * INTERVAL '5' MINUTE", "ANALYZE");
+					"(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')", "%s - N * INTERVAL '1' SECOND * " + SECONDS_BETWEEN, "ANALYZE");
 		}
 	}
 
@@ -60,9 +65,10 @@ class QueryBenchmark {
 			dataSource.setPassword(mysql.getPassword());
 			String digits = "(SELECT 0 D UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 "
 					+ "UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
-			String numbers = "(SELECT 1 + a.D + 10 * b.D + 100 * c.D + 1000 * d.D + 10000 * e.D AS N FROM " + digits
-					+ " a, " + digits + " b, " + digits + " c, " + digits + " d, " + digits + " e) s WHERE N <= %d";
-			run("MySQL", dataSource, numbers, "UTC_TIMESTAMP(3)", "%s - INTERVAL N * 5 MINUTE",
+			String numbers = "(SELECT 1 + a.D + 10 * b.D + 100 * c.D + 1000 * d.D + 10000 * e.D + 100000 * f.D AS N FROM "
+					+ digits + " a, " + digits + " b, " + digits + " c, " + digits + " d, " + digits + " e, " + digits
+					+ " f) s WHERE N <= %d";
+			run("MySQL", dataSource, numbers, "UTC_TIMESTAMP(3)", "%s - INTERVAL N * " + SECONDS_BETWEEN + " SECOND",
 					"ANALYZE TABLE BATCH_JOB_INSTANCE, BATCH_JOB_EXECUTION, BATCH_STEP_EXECUTION, "
 							+ "BATCH_JOB_EXECUTION_PARAMS, BATCHHARBOR_EXECUTION_NODE");
 		}
@@ -77,7 +83,9 @@ class QueryBenchmark {
 		// N counts from the newest to the oldest, ids grow with time.
 		String id = "(" + EXECUTIONS + " + 1 - N)";
 		String time = ago.formatted(now);
-		jdbc.update("INSERT INTO BATCH_JOB_INSTANCE SELECT " + id + ", 0, CONCAT('job', MOD(N, 20)), " + id + from);
+		String job = "CASE WHEN N > " + EXECUTIONS * 9L / 10 + " AND MOD(N, 1000) = 0 THEN 'rare' "
+				+ "WHEN MOD(N, 2) = 0 THEN 'frequent' ELSE CONCAT('job', MOD(N, 200)) END";
+		jdbc.update("INSERT INTO BATCH_JOB_INSTANCE SELECT " + id + ", 0, " + job + ", " + id + from);
 		jdbc.update("INSERT INTO BATCH_JOB_EXECUTION SELECT " + id + ", 0, " + id + ", " + time + ", " + time + ", "
 				+ time + ", CASE WHEN N = 90000 THEN 'STARTED' WHEN MOD(N, 50) = 0 THEN 'FAILED' ELSE 'COMPLETED' END, "
 				+ "'X', CASE WHEN MOD(N, 50) = 0 THEN REPEAT('x', 2500) ELSE '' END, " + time + from);
@@ -123,17 +131,17 @@ class QueryBenchmark {
 		Map<String, Long> result = new LinkedHashMap<>();
 		result.put("first page", median(() -> queries.findExecutions(ExecutionFilter.all(), null, 50)));
 		result.put("deep page", median(() -> queries.findExecutions(ExecutionFilter.all(), 1_000L, 50)));
-		result.put("one job", median(
-				() -> queries.findExecutions(new ExecutionFilter("job7", Set.of(), null, null), null, 50)));
-		result.put("unknown job", median(
-				() -> queries.findExecutions(new ExecutionFilter("none", Set.of(), null, null), null, 50)));
+		for (String job : List.of("frequent", "job7", "rare", "none")) {
+			ExecutionFilter filter = new ExecutionFilter(job, Set.of(), null, null);
+			result.put("job: " + job, median(() -> queries.findExecutions(filter, null, 50)));
+		}
 		result.put("failed", median(
 				() -> queries.findExecutions(ExecutionFilter.ofStates(ExecutionState.FAILED), null, 50)));
 		result.put("stuck", median(
 				() -> queries.findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, 50)));
 		result.put("last 24 hours", median(
 				() -> queries.findExecutions(new ExecutionFilter(null, Set.of(), dayAgo, null), null, 50)));
-		result.put("details", median(() -> queries.findExecution(50_000)));
+		result.put("details", median(() -> queries.findExecution(EXECUTIONS / 2)));
 		result.put("overview", median(() -> queries.countByState(dayAgo)));
 		result.put("jobs", median(queries::findLatestExecutionOfEachJob));
 		result.put("dashboard (full)", median(() -> queries.findDashboard(dayAgo)));

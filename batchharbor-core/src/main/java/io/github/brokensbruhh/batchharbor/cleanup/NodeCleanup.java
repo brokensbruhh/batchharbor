@@ -63,16 +63,19 @@ public class NodeCleanup implements SmartLifecycle {
 		this.transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		String cutoff = dialect.utcNow() + " - INTERVAL '" + retention.toSeconds() + "' SECOND";
 		String node = tables.node();
+		// PostgreSQL does not derive the lower bound of one table from the other.
 		this.orphans = "SELECT x.JOB_EXECUTION_ID FROM " + tables.executionNode() + " x LEFT JOIN " + node
 				+ " n ON n.NODE_ID = x.NODE_ID LEFT JOIN " + batch.jobExecution()
-				+ " e ON e.JOB_EXECUTION_ID = x.JOB_EXECUTION_ID WHERE e.JOB_EXECUTION_ID IS NULL AND (x.FINISHED_AT < "
-				+ cutoff + " OR n.HEARTBEAT_AT < " + cutoff + ") ORDER BY x.JOB_EXECUTION_ID LIMIT " + BATCH_SIZE;
+				+ " e ON e.JOB_EXECUTION_ID = x.JOB_EXECUTION_ID AND e.JOB_EXECUTION_ID > :last "
+				+ "WHERE x.JOB_EXECUTION_ID > :last AND e.JOB_EXECUTION_ID IS NULL AND (x.FINISHED_AT < " + cutoff
+				+ " OR n.HEARTBEAT_AT < " + cutoff + ") ORDER BY x.JOB_EXECUTION_ID LIMIT " + BATCH_SIZE;
 		// An unfinished action locks its execution until its node is known to be dead, so that
 		// node has to stay.
 		String unused = node + ".HEARTBEAT_AT < " + cutoff + " AND NOT EXISTS (SELECT 1 FROM " + tables.executionNode()
 				+ " x WHERE x.NODE_ID = " + node + ".NODE_ID) AND NOT EXISTS (SELECT 1 FROM " + tables.audit()
 				+ " a WHERE a.NODE_ID = " + node + ".NODE_ID AND a.ACTIVE_EXECUTION_ID IS NOT NULL)";
-		this.nodes = "SELECT NODE_ID FROM " + node + " WHERE " + unused + " ORDER BY NODE_ID LIMIT " + BATCH_SIZE;
+		this.nodes = "SELECT NODE_ID FROM " + node + " WHERE NODE_ID > :last AND " + unused
+				+ " ORDER BY NODE_ID LIMIT " + BATCH_SIZE;
 		// Re-check predicates in DELETE in case a node resumed or acquired a lock after SELECT.
 		this.deleteNodes = "DELETE FROM " + node + " WHERE NODE_ID IN (:ids) AND " + unused;
 		this.deleteLinks = "DELETE FROM " + tables.executionNode() + " WHERE JOB_EXECUTION_ID IN (:ids)";
@@ -80,8 +83,8 @@ public class NodeCleanup implements SmartLifecycle {
 
 	/** Several nodes may do it at the same time. */
 	public void clean() {
-		int links = deleteAll(this.orphans, Long.class, this.deleteLinks);
-		int nodes = deleteAll(this.nodes, String.class, this.deleteNodes);
+		int links = deleteAll(this.orphans, Long.class, Long.MIN_VALUE, this.deleteLinks);
+		int nodes = deleteAll(this.nodes, String.class, "", this.deleteNodes);
 		if (links + nodes > 0) {
 			logger.info("BatchHarbor pruned " + nodes + " expired nodes and " + links + " orphaned execution links");
 		}
@@ -90,11 +93,14 @@ public class NodeCleanup implements SmartLifecycle {
 	/**
 	 * Finds the rows first and deletes them by id. In MySQL a DELETE with a subquery would lock
 	 * the table where Spring Batch writes its progress.
+	 * @param first a value below every id
 	 */
-	private int deleteAll(String select, Class<?> idType, String delete) {
+	private <T> int deleteAll(String select, Class<T> idType, T first, String delete) {
 		int total = 0;
+		T last = first;
 		while (true) {
-			List<?> ids = this.jdbc.sql(select).query(idType).list();
+			// Continues after the previous portion instead of reading the rows that stay once more.
+			List<T> ids = this.jdbc.sql(select).param("last", last).query(idType).list();
 			if (ids.isEmpty()) {
 				return total;
 			}
@@ -105,6 +111,7 @@ public class NodeCleanup implements SmartLifecycle {
 			if (ids.size() < BATCH_SIZE || deleted == null || deleted == 0) {
 				return total;
 			}
+			last = ids.get(ids.size() - 1);
 		}
 	}
 

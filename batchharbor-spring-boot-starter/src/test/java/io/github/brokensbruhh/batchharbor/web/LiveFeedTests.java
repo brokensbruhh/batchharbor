@@ -147,11 +147,23 @@ class LiveFeedTests {
 		assertThat(console.last().get("stale").asBoolean()).isTrue();
 		assertThat(console.last().get("dashboard").isNull()).isTrue();
 		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.current());
+		assertThatExceptionOfType(ApiException.class).isThrownBy(() -> this.feed.jobs());
 
 		this.databaseIsDown = false;
 		await().untilAsserted(() -> assertThat(console.messages).hasSize(3));
 		assertThat(console.last().get("stale").asBoolean()).isFalse();
 		assertThat(console.last().get("dashboard").get("counts").get("RUNNING").asInt()).isEqualTo(1);
+	}
+
+	@Test
+	void jobsComeFromTheSameSnapshot() {
+		this.feed = new LiveFeed(() -> {
+			this.reads.incrementAndGet();
+			return this.dashboard;
+		}, Clock.systemUTC(), new LiveFeed.Timing(LONG, LONG, LONG));
+		this.feed.current();
+		assertThat(this.feed.jobs()).isEqualTo(this.dashboard.jobs());
+		assertThat(this.reads).as("the history is read once").hasValue(1);
 	}
 
 	/** Otherwise the open consoles would take every thread of the application. */

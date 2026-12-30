@@ -25,10 +25,13 @@ import javax.sql.DataSource;
 import io.github.brokensbruhh.batchharbor.node.BatchHarborTables;
 import io.github.brokensbruhh.batchharbor.node.DatabaseDialect;
 import io.github.brokensbruhh.batchharbor.node.NodeHeartbeat;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.ExitStatus;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.JdbcTransactionManager;
@@ -41,6 +44,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 public class ExecutionQueryRepository {
 
+	private static final Log logger = LogFactory.getLog(ExecutionQueryRepository.class);
+
 	public static final int MAX_PAGE_SIZE = 200;
 
 	/** A job that a scheduler restarts every minute collects thousands of them. */
@@ -48,6 +53,13 @@ public class ExecutionQueryRepository {
 
 	/** After this time the database cancels a query of the console. */
 	public static final Duration QUERY_TIMEOUT = Duration.ofSeconds(10);
+
+	/** A job with more instances is found faster by reading the history from the end. */
+	private static final int MAX_LISTED_INSTANCES = 1000;
+
+	/** The status alone gives these states, the node does not change them. */
+	private static final Set<ExecutionState> SAME_AS_STATUS = EnumSet.of(ExecutionState.COMPLETED,
+			ExecutionState.FAILED, ExecutionState.ABANDONED);
 
 	private final JdbcClient jdbc;
 
@@ -68,6 +80,10 @@ public class ExecutionQueryRepository {
 	private final String state;
 
 	private final String stuck;
+
+	private final String countByState;
+
+	private final String selectIds;
 
 	private final String selectSummary;
 
@@ -94,11 +110,21 @@ public class ExecutionQueryRepository {
 		// Spring Batch saves the status before FINISHED_AT is set, unless saving fails.
 		this.stuck = "e.STATUS IN ('STARTING', 'STARTED', 'STOPPING') AND (" + this.heartbeatAge
 				+ " > :allowedSilence OR x.FINISHED_AT IS NOT NULL)";
+		String finished = "WHEN e.STATUS = 'COMPLETED' THEN 'COMPLETED' WHEN e.STATUS = 'FAILED' THEN 'FAILED' "
+				+ "WHEN e.STATUS = 'ABANDONED' THEN 'ABANDONED' ELSE 'UNKNOWN' END";
 		this.state = "CASE WHEN " + this.stuck + " THEN 'STUCK' WHEN e.STATUS IN ('STARTING', 'STARTED') THEN 'RUNNING' "
 				+ "WHEN e.STATUS = 'STOPPING' OR (e.STATUS = 'STOPPED' AND x.FINISHED_AT IS NULL AND "
 				+ this.heartbeatAge + " <= :allowedSilence) THEN 'STOPPING' WHEN e.STATUS = 'STOPPED' THEN 'STOPPED' "
-				+ "WHEN e.STATUS = 'COMPLETED' THEN 'COMPLETED' WHEN e.STATUS = 'FAILED' THEN 'FAILED' "
-				+ "WHEN e.STATUS = 'ABANDONED' THEN 'ABANDONED' ELSE 'UNKNOWN' END";
+				+ finished;
+		// The node matters only for these statuses. The other rows are counted without the joins.
+		String needsNode = "e.STATUS IN ('STARTING', 'STARTED', 'STOPPING', 'STOPPED')";
+		this.countByState = "SELECT CASE " + finished + " AS EXECUTION_STATE, COUNT(*) AS TOTAL FROM "
+				+ tables.jobExecution() + " e WHERE e.CREATE_TIME >= :createdFrom AND (e.STATUS IS NULL OR NOT "
+				+ needsNode + ") GROUP BY EXECUTION_STATE UNION ALL SELECT " + this.state
+				+ " AS EXECUTION_STATE, COUNT(*) AS TOTAL" + fromExecutions() + " WHERE " + needsNode
+				+ " AND (e.CREATE_TIME >= :createdFrom OR " + this.state
+				+ " IN ('RUNNING', 'STOPPING', 'STUCK')) GROUP BY EXECUTION_STATE";
+		this.selectIds = "SELECT " + dialect.keepOrderHint() + dialect.straightJoin() + "e.JOB_EXECUTION_ID AS ID";
 		// The instance always exists, LEFT JOIN only forbids MySQL to start with that table: then it
 		// would have to sort the whole history to return one page.
 		this.selectSummary = "SELECT " + dialect.keepOrderHint() + "e.JOB_EXECUTION_ID, e.JOB_INSTANCE_ID, i.JOB_NAME, "
@@ -121,15 +147,39 @@ public class ExecutionQueryRepository {
 		if (size < 1 || size > MAX_PAGE_SIZE) {
 			throw new IllegalArgumentException("Page size must be between 1 and " + MAX_PAGE_SIZE);
 		}
+		String from = " FROM " + this.tables.jobExecution() + " e";
 		List<String> conditions = new ArrayList<>();
 		Map<String, Object> params = params();
+		if (!filter.states().isEmpty()) {
+			// The first condition lets the database use an index on STATUS.
+			String statuses = "e.STATUS IN (" + literals(possibleStatuses(filter.states())) + ")";
+			conditions.add(filter.states().contains(ExecutionState.UNKNOWN) ? "(" + statuses
+					+ " OR e.STATUS IS NULL OR e.STATUS NOT IN ("
+					+ literals(possibleStatuses(EnumSet.allOf(ExecutionState.class))) + "))" : statuses);
+			if (!SAME_AS_STATUS.containsAll(filter.states())) {
+				from = fromExecutions();
+				conditions.add(this.state + " IN (" + literals(filter.states()) + ")");
+			}
+		}
+		if (filter.jobName() != null) {
+			if (hasManyInstances(filter.jobName())) {
+				from += " LEFT JOIN " + this.tables.jobInstance() + " i ON i.JOB_INSTANCE_ID = e.JOB_INSTANCE_ID";
+				conditions.add("i.JOB_NAME = :jobName");
+				params.put("jobName", filter.jobName());
+			}
+			else {
+				// By name PostgreSQL cannot tell a rare job from a usual one and reads the whole history.
+				List<Long> instances = findInstances(filter.jobName());
+				if (instances.isEmpty()) {
+					return new Page<>(List.of(), null);
+				}
+				conditions.add("e.JOB_INSTANCE_ID IN (:instances)");
+				params.put("instances", instances);
+			}
+		}
 		if (cursor != null) {
 			conditions.add("e.JOB_EXECUTION_ID < :cursor");
 			params.put("cursor", cursor);
-		}
-		if (filter.jobName() != null) {
-			conditions.add("i.JOB_NAME = :jobName");
-			params.put("jobName", filter.jobName());
 		}
 		if (filter.createdFrom() != null) {
 			conditions.add("e.CREATE_TIME >= :createdFrom");
@@ -139,20 +189,13 @@ public class ExecutionQueryRepository {
 			conditions.add("e.CREATE_TIME < :createdTo");
 			params.put("createdTo", toBatchTime(filter.createdTo()));
 		}
-		if (!filter.states().isEmpty()) {
-			// The first condition lets the database use an index on STATUS.
-			conditions.add(filter.states().contains(ExecutionState.UNKNOWN)
-					? "(e.STATUS IN (:statuses) OR e.STATUS IS NULL OR e.STATUS NOT IN (:allStatuses))"
-					: "e.STATUS IN (:statuses)");
-			conditions.add(this.state + " IN (:states)");
-			params.put("statuses", possibleStatuses(filter.states()));
-			params.put("allStatuses", possibleStatuses(EnumSet.allOf(ExecutionState.class)));
-			params.put("states", names(filter.states()));
-		}
 		params.put("limit", size + 1);
 		String where = conditions.isEmpty() ? "" : " WHERE " + String.join(" AND ", conditions);
+		// The page is cut before the other columns are read: the database may have to sort the ids.
 		List<ExecutionSummary> rows = this.jdbc
-			.sql(this.selectSummary + where + " ORDER BY e.JOB_EXECUTION_ID DESC LIMIT :limit")
+			.sql(this.selectSummary + " JOIN (" + this.selectIds + from + where
+					+ " ORDER BY e.JOB_EXECUTION_ID DESC LIMIT :limit) page ON page.ID = e.JOB_EXECUTION_ID "
+					+ "ORDER BY e.JOB_EXECUTION_ID DESC")
 			.params(params)
 			.query((rs, rowNum) -> toSummary(rs))
 			.list();
@@ -163,15 +206,41 @@ public class ExecutionQueryRepository {
 		return new Page<>(items, items.get(size - 1).id());
 	}
 
+	/** Reads only the beginning of the unique index on JOB_NAME and JOB_KEY. */
+	private boolean hasManyInstances(String jobName) {
+		return this.jdbc
+			.sql("SELECT COUNT(*) FROM (SELECT JOB_KEY FROM " + this.tables.jobInstance()
+					+ " WHERE JOB_NAME = :jobName ORDER BY JOB_KEY LIMIT " + (MAX_LISTED_INSTANCES + 1) + ") k")
+			.param("jobName", jobName)
+			.query(Long.class)
+			.single() > MAX_LISTED_INSTANCES;
+	}
+
+	private List<Long> findInstances(String jobName) {
+		return this.jdbc
+			.sql("SELECT JOB_INSTANCE_ID FROM " + this.tables.jobInstance() + " WHERE JOB_NAME = :jobName")
+			.param("jobName", jobName)
+			.query(Long.class)
+			.list();
+	}
+
 	/**
 	 * Reads everything for the first screen.
 	 * @param since how far the counts and the recent executions go back
 	 */
 	public Dashboard findDashboard(Instant since) {
-		return Objects.requireNonNull(this.snapshot.execute((status) -> new Dashboard(countByState(since),
-				findLatestExecutionOfEachJob(),
-				findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE),
-				findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items())));
+		return Objects.requireNonNull(
+				this.snapshot.execute((status) -> toDashboard(since, findLatestExecutionOfEachJob())));
+	}
+
+	private Dashboard toDashboard(Instant since, List<ExecutionSummary> jobs) {
+		Map<ExecutionState, Long> counts = countByState(since);
+		// Without an index on STATUS this list costs a scan of the whole history.
+		List<ExecutionSummary> stuck = (counts.get(ExecutionState.STUCK) > 0)
+				? findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items()
+				: List.of();
+		return new Dashboard(counts, jobs,
+				findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE), stuck);
 	}
 
 	/**
@@ -235,20 +304,13 @@ public class ExecutionQueryRepository {
 	 * that an execution stuck for a week does not disappear from the overview.
 	 */
 	public Map<ExecutionState, Long> countByState(Instant createdFrom) {
-		Set<ExecutionState> unfinished = EnumSet.of(ExecutionState.RUNNING, ExecutionState.STOPPING,
-				ExecutionState.STUCK);
 		Map<ExecutionState, Long> counts = new EnumMap<>(ExecutionState.class);
 		for (ExecutionState it : ExecutionState.values()) {
 			counts.put(it, 0L);
 		}
-		this.jdbc
-			.sql("SELECT " + this.state + " AS EXECUTION_STATE, COUNT(*) AS TOTAL" + fromExecutions()
-					+ " WHERE e.CREATE_TIME >= :createdFrom OR (e.STATUS IN (:statuses) AND " + this.state
-					+ " IN (:states)) GROUP BY EXECUTION_STATE")
+		this.jdbc.sql(this.countByState)
 			.params(params())
 			.param("createdFrom", toBatchTime(createdFrom))
-			.param("statuses", possibleStatuses(unfinished))
-			.param("states", names(unfinished))
 			.query((rs) -> {
 				counts.put(ExecutionState.valueOf(rs.getString("EXECUTION_STATE")), rs.getLong("TOTAL"));
 			});
@@ -458,15 +520,13 @@ public class ExecutionQueryRepository {
 		return BatchStatus.UNKNOWN;
 	}
 
-	private static Set<String> possibleStatuses(Set<ExecutionState> states) {
-		return states.stream()
-			.flatMap((it) -> it.possibleStatuses().stream())
-			.map(BatchStatus::name)
-			.collect(Collectors.toSet());
+	private static Set<BatchStatus> possibleStatuses(Set<ExecutionState> states) {
+		return states.stream().flatMap((it) -> it.possibleStatuses().stream()).collect(Collectors.toSet());
 	}
 
-	private static Set<String> names(Set<ExecutionState> states) {
-		return states.stream().map(ExecutionState::name).collect(Collectors.toSet());
+	/** Not parameters: PostgreSQL may reuse a plan made without their values, and it is a bad one here. */
+	private static String literals(Set<? extends Enum<?>> values) {
+		return values.stream().map((it) -> "'" + it.name() + "'").sorted().collect(Collectors.joining(", "));
 	}
 
 	private Map<String, Long> findLatestIdsSince(long fromId) {
@@ -480,6 +540,12 @@ public class ExecutionQueryRepository {
 				latest.put(rs.getString("JOB_NAME"), rs.getLong("ID"));
 			});
 		return latest;
+	}
+
+	private long findNewestId() {
+		return this.jdbc.sql("SELECT COALESCE(MAX(JOB_EXECUTION_ID), 0) FROM " + this.tables.jobExecution())
+			.query(Long.class)
+			.single();
 	}
 
 	private List<ExecutionSummary> findSummariesByIds(Collection<Long> ids) {
@@ -497,18 +563,17 @@ public class ExecutionQueryRepository {
 	private record AttemptNumber(long attempt, long total) {
 	}
 
-	private record SnapshotState(Dashboard dashboard, Map<String, Long> latestIdsByJob, long watermarkId,
-			Instant fullSyncAt) {
-	}
-
 	/**
 	 * Reads dashboards incrementally by keeping the latest execution id per job and fetching
-	 * their current rows by id. Falls back to a full scan every 5 minutes or if a cached row
-	 * was deleted.
+	 * their current rows by id. Does a full scan every 5 minutes or if a cached row was deleted.
+	 * A scan that takes too long is not repeated until the next 5 minutes pass.
 	 */
 	public final class DashboardReader {
 
 		private static final long DELTA_LOOKBACK = 1000L;
+
+		/** How many of the newest ids to search for jobs if the full scan never succeeded. */
+		private static final long PARTIAL_LOOKBACK = 100_000L;
 
 		private static final Duration FULL_SYNC_INTERVAL = Duration.ofMinutes(5);
 
@@ -523,72 +588,70 @@ public class ExecutionQueryRepository {
 
 		public synchronized Dashboard read(Instant since) {
 			Instant now = ExecutionQueryRepository.this.clock.instant();
-			Map<String, Long> currentIds = this.latestIdsByJob;
-			long currentWatermark = this.watermarkId;
-			Instant lastFullSync = this.fullSyncAt;
-			SnapshotState next = Objects.requireNonNull(ExecutionQueryRepository.this.snapshot.execute((status) -> {
-				boolean fullSync = lastFullSync == null
-						|| !now.isBefore(lastFullSync.plus(FULL_SYNC_INTERVAL));
-				List<ExecutionSummary> jobs;
-				Map<String, Long> nextIds;
-				long nextWatermark;
-				Instant nextFullSyncAt = lastFullSync;
-				if (fullSync) {
-					jobs = findLatestExecutionOfEachJob();
-					nextIds = indexByJob(jobs);
-					nextWatermark = maxId(jobs);
-					nextFullSyncAt = now;
-				}
-				else {
-					long fromId = Math.max(0L, currentWatermark - DELTA_LOOKBACK);
-					Map<String, Long> merged = new HashMap<>(currentIds);
-					long candidateWatermark = currentWatermark;
-					for (Map.Entry<String, Long> entry : findLatestIdsSince(fromId).entrySet()) {
-						merged.merge(entry.getKey(), entry.getValue(), Math::max);
-						if (entry.getValue() > candidateWatermark) {
-							candidateWatermark = entry.getValue();
-						}
-					}
-					List<ExecutionSummary> rows = merged.isEmpty() ? List.of() : findSummariesByIds(merged.values());
-					if (rows.size() != merged.size()) {
-						jobs = findLatestExecutionOfEachJob();
-						nextIds = indexByJob(jobs);
-						nextWatermark = maxId(jobs);
-						nextFullSyncAt = now;
-					}
-					else {
-						jobs = rows;
-						nextIds = merged;
-						nextWatermark = candidateWatermark;
-					}
-				}
-				Dashboard dashboard = new Dashboard(countByState(since), jobs,
-						findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE),
-						findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items());
-				return new SnapshotState(dashboard, nextIds, nextWatermark, nextFullSyncAt);
-			}));
-			this.latestIdsByJob = next.latestIdsByJob();
-			this.watermarkId = next.watermarkId();
-			this.fullSyncAt = next.fullSyncAt();
-			return next.dashboard();
+			boolean partial = false;
+			if (this.fullSyncAt == null || !now.isBefore(this.fullSyncAt.plus(FULL_SYNC_INTERVAL))) {
+				partial = !findAllJobs(now);
+			}
+			Dashboard dashboard = readChanges(since, partial);
+			if (dashboard == null) {
+				findAllJobs(now);
+				dashboard = readChanges(since, true);
+			}
+			return Objects.requireNonNull(dashboard);
 		}
 
-		private static Map<String, Long> indexByJob(List<ExecutionSummary> jobs) {
+		/**
+		 * Scans the whole history. The scan has a time limit of its own: a slow one leaves enough
+		 * time for the rest of the dashboard, and its result stays if the rest is slow.
+		 * @return false if the scan took too long
+		 */
+		private boolean findAllJobs(Instant now) {
+			boolean found = true;
+			try {
+				remember(findLatestExecutionOfEachJob(), 0L);
+			}
+			catch (QueryTimeoutException ex) {
+				logger.warn("BatchHarbor could not read the whole job history in " + QUERY_TIMEOUT.toSeconds()
+						+ " seconds and will try again in " + FULL_SYNC_INTERVAL.toMinutes()
+						+ " minutes. Until then jobs without recent runs may be missing from the list");
+				if (this.fullSyncAt == null) {
+					this.watermarkId = Math.max(0L, findNewestId() - PARTIAL_LOOKBACK);
+				}
+				found = false;
+			}
+			this.fullSyncAt = now;
+			return found;
+		}
+
+		/**
+		 * @param partial whether to leave out the jobs whose latest execution has been deleted
+		 * @return null if there are such jobs and the list must be complete
+		 */
+		private @Nullable Dashboard readChanges(Instant since, boolean partial) {
+			Map<String, Long> ids = new HashMap<>(this.latestIdsByJob);
+			long fromId = Math.max(0L, this.watermarkId - DELTA_LOOKBACK);
+			Dashboard dashboard = ExecutionQueryRepository.this.snapshot.execute((status) -> {
+				findLatestIdsSince(fromId).forEach((job, id) -> ids.merge(job, id, Math::max));
+				List<ExecutionSummary> jobs = ids.isEmpty() ? List.of() : findSummariesByIds(ids.values());
+				return (partial || jobs.size() == ids.size()) ? toDashboard(since, jobs) : null;
+			});
+			if (dashboard != null) {
+				// The watermark stays if the newest executions were deleted. From a lower one the next
+				// read would search the whole history.
+				remember(dashboard.jobs(), this.watermarkId);
+			}
+			return dashboard;
+		}
+
+		private void remember(List<ExecutionSummary> jobs, long lowestWatermark) {
 			Map<String, Long> ids = new HashMap<>();
+			long newest = lowestWatermark;
 			for (ExecutionSummary job : jobs) {
-				ids.put(job.jobName(), job.id());
+				ids.merge(job.jobName(), job.id(), Math::max);
+				newest = Math.max(newest, job.id());
 			}
-			return ids;
-		}
-
-		private static long maxId(List<ExecutionSummary> jobs) {
-			long max = 0L;
-			for (ExecutionSummary job : jobs) {
-				if (job.id() > max) {
-					max = job.id();
-				}
-			}
-			return max;
+			this.latestIdsByJob = ids;
+			this.watermarkId = newest;
 		}
 
 	}

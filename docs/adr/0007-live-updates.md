@@ -15,7 +15,7 @@ Client-side polling caused every open tab to issue 5 HTTP requests every 5 secon
 - Slow consumers drop intermediate snapshots and receive only the newest pending update.
 - Close streams after 5 minutes so reconnecting clients re-validate authentication and roles.
 - `LiveFeed` implements `SmartLifecycle` in the default phase so open SSE streams complete before Tomcat's 30 s shutdown wait (container stop dropped to ~1.1 s).
-- If a proxy buffers SSE for more than 5 seconds or the stream cap is reached, clients fall back to `GET /api/dashboard` (served from the shared snapshot with a 3 s wait cap so hung DB calls cannot exhaust servlet threads).
+- If a proxy buffers SSE for more than 5 seconds or the stream cap is reached, clients fall back to `GET /api/dashboard` (served from the shared snapshot with a 3 s wait cap so hung DB calls cannot exhaust servlet threads). `GET /api/jobs` uses the same snapshot.
 - Read the stream with `fetch` instead of `EventSource`, which hides HTTP status codes and prevents the UI from distinguishing `401` (signed out) and `403` (missing role) from network drops.
 - Background tabs release SSE connections when hidden to preserve the browser's 6-connection HTTP/1.1 limit for the host app.
 

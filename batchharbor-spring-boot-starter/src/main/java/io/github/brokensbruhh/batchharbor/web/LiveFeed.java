@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -99,6 +100,8 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 	private @Nullable String dashboard;
 
+	private List<ExecutionSummary> jobs = List.of();
+
 	private long readAt;
 
 	private long readNanos;
@@ -177,16 +180,22 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 
 	/** Returns the current shared snapshot for polling fallback clients. */
 	ApiModel.Update current() {
-		Future<ApiModel.Update> answer = this.poller.submit(() -> {
+		return refreshed(this::message);
+	}
+
+	/** Returns the latest execution of every job from the same snapshot. */
+	List<ExecutionSummary> jobs() {
+		return refreshed(() -> this.jobs);
+	}
+
+	private <T> T refreshed(Supplier<T> source) {
+		Future<Optional<T>> answer = this.poller.submit(() -> {
 			refresh();
-			return message();
+			return this.failed ? Optional.empty() : Optional.of(source.get());
 		});
 		try {
-			ApiModel.Update update = answer.get(MAX_WAIT.toMillis(), TimeUnit.MILLISECONDS);
-			if (update.stale()) {
-				throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, LOST_DATABASE);
-			}
-			return update;
+			return answer.get(MAX_WAIT.toMillis(), TimeUnit.MILLISECONDS)
+				.orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, LOST_DATABASE));
 		}
 		catch (TimeoutException ex) {
 			answer.cancel(false);
@@ -299,6 +308,7 @@ public class LiveFeed implements SmartLifecycle, DisposableBean {
 		}
 		try {
 			Dashboard read = this.source.get();
+			this.jobs = read.jobs();
 			Object newFingerprint = fingerprint(read);
 			if (this.failed || !newFingerprint.equals(this.fingerprint)) {
 				this.dashboard = JsonResponses.MAPPER.writeValueAsString(ApiModel.Dashboard.of(read));

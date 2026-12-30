@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 import javax.sql.DataSource;
 
@@ -89,6 +91,23 @@ class BatchFixture {
 				+ "CREATE_TIME, START_TIME, END_TIME, STATUS, EXIT_CODE, EXIT_MESSAGE) VALUES (?, 0, ?, ?, ?, ?, ?, ?, '')",
 				id, instanceId, start, start, end, status, status);
 		return id;
+	}
+
+	/** Adds completed executions, each in its own instance. */
+	void executions(String jobName, int count) {
+		LocalDateTime start = LocalDateTime.of(2026, 12, 21, 2, 0);
+		List<Object[]> instances = new ArrayList<>();
+		List<Object[]> executions = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			long id = ++this.lastId;
+			instances.add(new Object[] { id, jobName, "key-" + id });
+			executions.add(new Object[] { id, id, start, start, start });
+		}
+		this.jdbc.batchUpdate("INSERT INTO " + this.prefix
+				+ "JOB_INSTANCE (JOB_INSTANCE_ID, VERSION, JOB_NAME, JOB_KEY) VALUES (?, 0, ?, ?)", instances);
+		this.jdbc.batchUpdate("INSERT INTO " + this.prefix + "JOB_EXECUTION (JOB_EXECUTION_ID, VERSION, "
+				+ "JOB_INSTANCE_ID, CREATE_TIME, START_TIME, END_TIME, STATUS, EXIT_CODE, EXIT_MESSAGE) "
+				+ "VALUES (?, 0, ?, ?, ?, ?, 'COMPLETED', 'COMPLETED', '')", executions);
 	}
 
 	void parameter(long executionId, String name, String type, String value, boolean identifying) {
