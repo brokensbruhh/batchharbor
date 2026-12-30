@@ -133,9 +133,11 @@ class SecuredApplicationConsoleTests extends AbstractConsoleTests {
 
 	@Test
 	void viewerOnlyLooks() throws Exception {
-		assertThat(this.viewer.json("/session").get("canAct").asBoolean()).isFalse();
+		HttpResponse<String> session = this.viewer.get("/session");
+		assertThat(session.headers().firstValue("Set-Cookie")).as("the token would need an HTTP session").isEmpty();
+		assertThat(ConsoleClient.parse(session).get("canAct").asBoolean()).isFalse();
+		assertThat(ConsoleClient.parse(session).get("csrf").isNull()).isTrue();
 		assertThat(allowedAction(this.viewer, "RESTART").get("reason").asString()).contains("BATCHHARBOR_OPERATOR");
-		PlainApplicationConsoleTests.assertProblem(act(this.viewer, key(), "{\"type\": \"RESTART\"}"), 403);
 		assertThat(this.anonymous.get("/executions").statusCode()).isEqualTo(401);
 	}
 
@@ -160,7 +162,6 @@ class SecuredApplicationConsoleTests extends AbstractConsoleTests {
 		PlainApplicationConsoleTests.assertProblem(response, 403);
 		assertThat(ConsoleClient.parse(response).get("detail").asString()).contains("BATCHHARBOR_VIEWER");
 		assertThat(customer.json("/session").get("user").asString()).isEqualTo("customer");
-		PlainApplicationConsoleTests.assertProblem(act(customer, key(), "{\"type\": \"RESTART\"}"), 403);
 	}
 
 	@Test

@@ -31,12 +31,13 @@ public class SecretMasker {
 	private static final int MIN_VALUE_LENGTH = 4;
 
 	/**
-	 * The password may have a slash or even an at sign, but {@code //host:8080/a@b} has no password.
-	 * Oracle has its own form: {@code jdbc:oracle:thin:user/password@host}.
+	 * The password may have a slash or even an at sign, but {@code //host:8080/a@b},
+	 * {@code //a:5432,b:5432/x?user=a@b} and {@code //[::1]/a@b} have no password. Oracle has its own
+	 * form: {@code jdbc:oracle:thin:user/password@host}.
 	 */
 	private static final Pattern URL_PASSWORD = Pattern
-		.compile("(://[^\\s/:@]*:|jdbc:oracle:\\w+:[^\\s/@]+/)(?!\\d{1,5}[/,?])"
-				+ "[^\\s@]{1,200}(?:@[^\\s/@?,]{1,200}){0,5}(?=@)");
+		.compile("(://(?!\\[)[^\\s/:@]*:|jdbc:oracle:\\w+:[^\\s/@]+/)(?!\\d{1,5}(?:,[^\\s/?@]*)?[/?])"
+				+ "[^\\s@]{1,2048}+(?:@[^\\s/@?,]{1,2048}+){0,5}(?=@)");
 
 	/**
 	 * In a URL or a connection string a name with "key" really means a key. The signature is the
@@ -45,7 +46,15 @@ public class SecretMasker {
 	private static final Pattern QUERY = Pattern
 		.compile("(?i)([?&;](?:sig|auth|[\\w.-]{0,40}(?:key|signature))=)[^\\s&;\"'<>]+");
 
-	private static final Pattern BEARER = Pattern.compile("(?i)(\\b(?:bearer|basic)\\s+)[A-Za-z0-9._~+/=-]{8,}");
+	private static final String END_OF_WORD = "(?![\\w~+/=-]|\\.\\w)";
+
+	/**
+	 * Errors often say "Basic authentication" or "basic constraints". The key of Basic is Base64 and
+	 * almost never looks like a word. The key of Bearer may be any text.
+	 */
+	private static final Pattern BEARER = Pattern
+		.compile("(?i)(\\b(?:bearer\\s+(?!(?:authentication|authorization|credentials?)" + END_OF_WORD + ")"
+				+ "|basic\\s+(?!(?-i:[A-Z]?[a-z]++|[A-Z]++)" + END_OF_WORD + ")))[A-Za-z0-9._~+/=-]{8,}");
 
 	/** Three to five parts, and the first one is JSON in Base64. */
 	private static final Pattern JWT = Pattern

@@ -38,9 +38,25 @@ class OpenSecurityConsoleTests extends AbstractConsoleTests {
 
 	@Test
 	void consoleProtectsItself() throws Exception {
-		PlainApplicationConsoleTests.assertProblem(this.anonymous.get("/executions"), 403);
+		HttpResponse<String> executions = this.anonymous.get("/executions");
+		PlainApplicationConsoleTests.assertProblem(executions, 403);
 		PlainApplicationConsoleTests.assertProblem(this.anonymous.get("/audit"), 403);
-		assertThat(this.anonymous.json("/session").get("user").isNull()).isTrue();
+		HttpResponse<String> session = this.anonymous.get("/session");
+		assertThat(ConsoleClient.parse(session).get("user").isNull()).isTrue();
+		assertThat(ConsoleClient.parse(session).get("canAct").asBoolean()).isFalse();
+		assertThat(executions.body() + session.body()).as("the roles are not for strangers")
+			.doesNotContain("SUPPORT", "ONCALL")
+			.contains("Sign in");
+	}
+
+	@Test
+	void onlyAnOperatorCanAct() throws Exception {
+		for (String user : new String[] { "viewer", "stranger" }) {
+			PlainApplicationConsoleTests
+				.assertProblem(restart(this.anonymous.as(user), 1, "https://app.example", "same-origin"), 403);
+		}
+		PlainApplicationConsoleTests.assertProblem(restart(this.anonymous, 1, "https://app.example", "same-origin"),
+				403);
 	}
 
 	@Test
@@ -54,7 +70,7 @@ class OpenSecurityConsoleTests extends AbstractConsoleTests {
 
 	/** An operator has signed in and opened a page of another site in the same browser. */
 	@ParameterizedTest
-	@ValueSource(strings = { "cross-site", "same-site" })
+	@ValueSource(strings = { "cross-site", "same-site", "Cross-Site", "same-origin, cross-site" })
 	void actionsFromOtherSitesAreRejected(String site) throws Exception {
 		ConsoleClient operator = this.anonymous.as("operator");
 		long failed = run(this.leaking,

@@ -3,6 +3,7 @@ package io.github.brokensbruhh.batchharbor.web;
 import java.io.IOException;
 import java.security.Principal;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -39,6 +40,8 @@ public class ActionApi {
 	/** Browsers send it over HTTPS and to localhost, and a page cannot change it. */
 	private static final String SITE_HEADER = "Sec-Fetch-Site";
 
+	private static final Set<String> OWN_SITE = Set.of("same-origin", "none");
+
 	private static final Pattern VALID_KEY = Pattern.compile("[A-Za-z0-9_-]{8,64}");
 
 	private static final int MAX_BODY_SIZE = 10_000;
@@ -61,8 +64,11 @@ public class ActionApi {
 
 	ServerResponse session(ServerRequest request) {
 		String denial = this.access.actionDenial(request);
+		// Spring Security keeps the token in the HTTP session and would create one for every request
+		// without a cookie.
+		ApiModel.Csrf csrf = (denial == null) ? CsrfTokens.of(request) : null;
 		return JsonResponses.ok(new ApiModel.Session(request.principal().map(Principal::getName).orElse(null),
-				denial == null, denial, CsrfTokens.of(request)));
+				denial == null, denial, csrf));
 	}
 
 	/** Decisions of the policy, corrected for the rights of this user. */
@@ -76,8 +82,11 @@ public class ActionApi {
 	}
 
 	ServerResponse execute(ServerRequest request) {
-		String site = request.headers().firstHeader(SITE_HEADER);
-		if ("cross-site".equals(site) || "same-site".equals(site)) {
+		boolean ownSite = request.headers()
+			.header(SITE_HEADER)
+			.stream()
+			.allMatch((it) -> OWN_SITE.contains(it.toLowerCase(Locale.ROOT)));
+		if (!ownSite) {
 			return JsonResponses.problem(HttpStatus.FORBIDDEN, "Another site may not control jobs", null);
 		}
 		String denial = this.access.actionDenial(request);
