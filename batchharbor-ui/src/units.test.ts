@@ -172,6 +172,34 @@ it('partitions are one row, also when some were done by an earlier run', () => {
   ])
 })
 
+it('only different partitions are one row, and the steps keep their order', () => {
+  const rows = toRows({
+    execution: execution({}),
+    doneEarlier: [{ name: 'check', executionId: 1 }],
+    steps: [
+      step('sync', { id: 1 }),
+      step('sync:a', { id: 2 }),
+      step('sync:b', { id: 3 }),
+      // A flow may lead to the same step twice.
+      step('load:file', { id: 4 }),
+      step('clean', { id: 5 }),
+      step('load:file', { id: 6 }),
+      step('clean', { id: 7 }),
+    ],
+  })
+  expect(rows.map((it) => [it.name, it.parts.length])).toEqual([
+    ['check', 0],
+    ['sync', 0],
+    ['sync', 2],
+    ['load:file', 0],
+    ['clean', 0],
+    ['load:file', 0],
+    ['clean', 0],
+  ])
+  const ids = rows.flatMap((it) => [it.id, ...it.parts.map((part) => part.id)])
+  expect(new Set(ids).size).toBe(9)
+})
+
 it('shows a run with 200,000 partitions', () => {
   const steps = Array.from({ length: 200_000 }, (_, id) => step(`sync:p${id}`, { id }))
   expect(toRows({ execution: execution({}), doneEarlier: [], steps })[0]).toMatchObject({ read: 2_000_000, durationMs: 10_000 })

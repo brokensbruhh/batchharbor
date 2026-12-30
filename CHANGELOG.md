@@ -22,6 +22,7 @@
 - If the stuck executions cannot be counted, the metric `batchharbor.nodes.alive` keeps its value. It used to become `NaN` too.
 - Masking no longer hides the address in `http://[2001:db8::1]:8080/a@b` and ordinary words in errors like `Basic authentication failed`.
 - The page of a run with more than 100,000 partitions opens. The browser used to run out of stack, and the page stayed empty.
+- A step that a flow runs twice is two rows in the table of steps, even if its name has a colon. It used to look like two partitions. If a step is called like its partitions, their rows are no longer mixed up when the page is updated.
 
 ## [0.3.1] - 2026-12-30
 

@@ -437,6 +437,21 @@ it('explains a run whose end was not saved', async () => {
   expect(settle.querySelector('.tape-silence')).toBeNull()
 })
 
+it('tells a step from its partitions with the same name', async () => {
+  const user = userEvent.setup()
+  const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
+  runs[6] = failedImport({
+    steps: [step('sync', { id: 1 }), step('sync:a', { id: 2 }), step('sync:b', { id: 3 }), step('clean', { id: 4 }), step('clean', { id: 5 })],
+  })
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: /sync 2 of 2 partitions done/ }))
+  expect(screen.getAllByRole('rowheader').map((it) => it.textContent)).toEqual(
+    expect.arrayContaining(['sync', 'sync 2 of 2 partitions done', 'a', 'b', 'clean', 'clean']),
+  )
+  expect(complaints).not.toHaveBeenCalled()
+  complaints.mockRestore()
+})
+
 it('opens partitions on demand', async () => {
   const user = userEvent.setup()
   runs[6] = failedImport({
@@ -455,7 +470,7 @@ it('opens partitions on demand', async () => {
 
 it('shows thousands of partitions in pages, the failed ones first', async () => {
   const user = userEvent.setup()
-  const parts = Array.from({ length: 1200 }, (_, i) => step(`part:${i + 1}`, i === 1100 ? { status: 'FAILED' } : {}))
+  const parts = Array.from({ length: 1200 }, (_, i) => step(`part:${i + 1}`, { id: i + 1, status: i === 1100 ? 'FAILED' : 'COMPLETED' }))
   runs[6] = failedImport({ steps: parts })
   render(<App />)
   await user.click(await screen.findByRole('button', { name: /part 1,199 of 1,200 partitions done/ }))

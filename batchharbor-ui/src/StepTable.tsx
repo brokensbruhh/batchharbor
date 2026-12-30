@@ -40,7 +40,7 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
     )
   }
   const time = windowOf(details.execution, rows, now)
-  const show = (name: string, count: number) => setShown(new Map(shown).set(name, count))
+  const show = (id: string, count: number) => setShown(new Map(shown).set(id, count))
   const isLive = isActive(details.execution.state)
   return (
     <table className="steps">
@@ -63,12 +63,12 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
       </thead>
       <tbody>
         {rows.flatMap((row) => {
-          const count = shown.get(row.name) ?? 0
+          const count = shown.get(row.id) ?? 0
           const hidden = row.parts.length - count
           return [
-            <Row key={row.name} row={row} time={time} isLive={isLive}>
+            <Row key={row.id} row={row} time={time} isLive={isLive}>
               {row.parts.length > 0 ? (
-                <button className="partitions" aria-expanded={count > 0} onClick={() => show(row.name, count > 0 ? 0 : PAGE)}>
+                <button className="partitions" aria-expanded={count > 0} onClick={() => show(row.id, count > 0 ? 0 : PAGE)}>
                   {row.name} <span className="muted">{countParts(row.parts)}</span>
                 </button>
               ) : (
@@ -76,15 +76,15 @@ export function StepTable({ details, now }: { details: Details; now: number }) {
               )}
             </Row>,
             ...row.parts.slice(0, count).map((part) => (
-              <Row key={`${row.name}:${part.name}`} row={part} time={time} isLive={isLive} isPart>
+              <Row key={part.id} row={part} time={time} isLive={isLive} isPart>
                 {part.name}
               </Row>
             )),
             count > 0 && hidden > 0 && (
-              <tr key={`${row.name}:`}>
+              <tr key={`more:${row.id}`}>
                 <td />
                 <td colSpan={5} className="is-part">
-                  <button onClick={() => show(row.name, count + PAGE)}>
+                  <button onClick={() => show(row.id, count + PAGE)}>
                     Show {Math.min(PAGE, hidden)} more{hidden > PAGE && ` of ${formatNumber(hidden)}`}
                   </button>
                 </td>
