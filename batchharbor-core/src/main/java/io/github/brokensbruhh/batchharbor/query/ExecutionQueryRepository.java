@@ -179,10 +179,18 @@ public class ExecutionQueryRepository {
 	 * @param since how far the counts and the recent executions go back
 	 */
 	public Dashboard findDashboard(Instant since) {
-		return Objects.requireNonNull(this.snapshot.execute((status) -> new Dashboard(countByState(since),
-				findLatestExecutionOfEachJob(),
-				findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE),
-				findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items())));
+		return Objects.requireNonNull(
+				this.snapshot.execute((status) -> toDashboard(since, findLatestExecutionOfEachJob())));
+	}
+
+	private Dashboard toDashboard(Instant since, List<ExecutionSummary> jobs) {
+		Map<ExecutionState, Long> counts = countByState(since);
+		// Without an index on STATUS this list costs a scan of the whole history.
+		List<ExecutionSummary> stuck = (counts.get(ExecutionState.STUCK) > 0)
+				? findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items()
+				: List.of();
+		return new Dashboard(counts, jobs,
+				findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE), stuck);
 	}
 
 	/**
@@ -566,10 +574,7 @@ public class ExecutionQueryRepository {
 						nextWatermark = candidateWatermark;
 					}
 				}
-				Dashboard dashboard = new Dashboard(countByState(since), jobs,
-						findExecutions(new ExecutionFilter(null, Set.of(), since, null), null, MAX_PAGE_SIZE),
-						findExecutions(ExecutionFilter.ofStates(ExecutionState.STUCK), null, MAX_PAGE_SIZE).items());
-				return new SnapshotState(dashboard, nextIds, nextWatermark, nextFullSyncAt);
+				return new SnapshotState(toDashboard(since, jobs), nextIds, nextWatermark, nextFullSyncAt);
 			}));
 			this.latestIdsByJob = next.latestIdsByJob();
 			this.watermarkId = next.watermarkId();
